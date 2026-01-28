@@ -6,31 +6,31 @@ import time
 import logging
 import traceback
 
-# 设置日志
+# Setup logging
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
 
-# 尝试加载 YOLO 模型
+# Try loading YOLO model
 try:
     from ultralytics import YOLO
-    logger.info("正在加载 YOLO 模型...")
+    logger.info("Loading YOLO model...")
     MODEL = YOLO("yolov8n.pt")
     YOLO_OK = True
-    logger.info("✅ YOLO 模型加载成功")
+    logger.info("YOLO model loaded successfully")
 except Exception as e:
-    logger.error(f"❌ YOLO 加载失败，降级使用模拟模式: {e}")
+    logger.error(f"YOLO loading failed, falling back to mock mode: {e}")
     YOLO_OK = False
     MODEL = None
 
 app = FastAPI(title="Focus Guard Backend")
 
-# 配置 CORS
+# Configure CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # 生产环境应该限制具体域名
+    allow_origins=["*"],  # Should restrict to specific domains in production
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -38,52 +38,52 @@ app.add_middleware(
 
 def compute_focus(detections, w, h):
     """
-    计算焦点分数
-    
+    Calculate focus score
+
     Args:
-        detections: 检测结果列表
-        w: 图像宽度
-        h: 图像高度
-    
+        detections: List of detection results
+        w: Image width
+        h: Image height
+
     Returns:
         (focused: bool, focus_score: float, reason: str)
     """
     if not detections:
         return False, 0.0, "no_detection"
 
-    # 查找所有人物检测
+    # Find all person detections
     persons = [d for d in detections if d["label"] == "person"]
     if not persons:
         return False, 0.2, "no_person"
 
-    # 选择置信度最高的人物
+    # Select person with highest confidence
     best = max(persons, key=lambda x: x["conf"])
-    
-    # 计算中心点（归一化坐标）
+
+    # Calculate center point (normalized coordinates)
     cx = (best["x1"] + best["x2"]) / 2.0
     cy = (best["y1"] + best["y2"]) / 2.0
 
-    # 判断是否在画面中心区域
-    # 中心区域定义为: 水平 35%-65%, 垂直 25%-75%
+    # Check if in center region
+    # Center region defined as: horizontal 35%-65%, vertical 25%-75%
     in_center = (0.35 <= cx <= 0.65) and (0.25 <= cy <= 0.75)
-    
-    # 计算焦点分数
+
+    # Calculate focus score
     base_score = best["conf"]
     position_factor = 1.0 if in_center else 0.6
     score = base_score * position_factor
-    
+
     reason = "centered" if in_center else "off_center"
-    
-    # 如果有多个人物，降低分数
+
+    # Reduce score if multiple persons detected
     if len(persons) > 1:
         score *= 0.8
         reason += "_multiple"
-    
+
     return in_center and score > 0.5, float(min(score, 1.0)), reason
 
 @app.get("/")
 async def root():
-    """根路径"""
+    """Root path"""
     return {
         "service": "Focus Guard Backend",
         "version": "1.0.0",
@@ -95,7 +95,7 @@ async def root():
 
 @app.get("/health")
 async def health():
-    """健康检查端点"""
+    """Health check endpoint"""
     return {
         "status": "ok",
         "yolo_ready": YOLO_OK,
@@ -105,35 +105,35 @@ async def health():
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
-    """WebSocket 端点，处理实时视频流"""
+    """WebSocket endpoint for handling real-time video stream"""
     client_id = id(ws)
-    
+
     try:
         await ws.accept()
-        logger.info(f"✅ WebSocket 客户端 {client_id} 已连接")
-        
+        logger.info(f"WebSocket client {client_id} connected")
+
         frame_count = 0
         last_ts = 0.0
-        fps_throttle = 0.05  # 最小帧间隔 50ms (20 FPS)
+        fps_throttle = 0.05  # Minimum frame interval 50ms (20 FPS)
 
         while True:
-            # 接收图像数据
+            # Receive image data
             data = await ws.receive_bytes()
             frame_count += 1
-            
+
             now = time.time()
-            
-            # FPS 限流
+
+            # FPS throttling
             if now - last_ts < fps_throttle:
                 continue
             last_ts = now
 
-            # 解码图像
+            # Decode image
             arr = np.frombuffer(data, dtype=np.uint8)
             img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-            
+
             if img is None:
-                logger.warning(f"无法解码图像 (frame {frame_count})")
+                logger.warning(f"Unable to decode image (frame {frame_count})")
                 await ws.send_json({
                     "error": "bad_image",
                     "timestamp": int(now * 1000)
@@ -143,7 +143,7 @@ async def ws_endpoint(ws: WebSocket):
             h, w = img.shape[:2]
             detections = []
 
-            # 使用 YOLO 进行检测
+            # Perform detection using YOLO
             if YOLO_OK:
                 try:
                     results = MODEL.predict(img, verbose=False, conf=0.5)
@@ -166,9 +166,9 @@ async def ws_endpoint(ws: WebSocket):
                                 "y2": float(y2 / h),
                             })
                 except Exception as e:
-                    logger.error(f"YOLO 预测错误: {e}")
+                    logger.error(f"YOLO prediction error: {e}")
             else:
-                # 模拟模式：生成假数据用于测试
+                # Mock mode: generate fake data for testing
                 detections = [{
                     "label": "person",
                     "conf": 0.85,
@@ -178,10 +178,10 @@ async def ws_endpoint(ws: WebSocket):
                     "y2": 0.8,
                 }]
 
-            # 计算焦点状态
+            # Calculate focus status
             focused, focus_score, reason = compute_focus(detections, w, h)
 
-            # 发送结果
+            # Send result
             response = {
                 "timestamp": int(now * 1000),
                 "focused": focused,
@@ -190,18 +190,18 @@ async def ws_endpoint(ws: WebSocket):
                 "detections": detections,
                 "frame": frame_count
             }
-            
+
             await ws.send_json(response)
-            
-            # 每 100 帧记录一次日志
+
+            # Log every 100 frames
             if frame_count % 100 == 0:
-                logger.info(f"客户端 {client_id}: 已处理 {frame_count} 帧, "
-                          f"焦点={focused}, 分数={focus_score:.2f}")
+                logger.info(f"Client {client_id}: Processed {frame_count} frames, "
+                          f"focused={focused}, score={focus_score:.2f}")
 
     except WebSocketDisconnect:
-        logger.info(f"✅ WebSocket 客户端 {client_id} 正常断开 (处理了 {frame_count} 帧)")
+        logger.info(f"WebSocket client {client_id} disconnected normally (processed {frame_count} frames)")
     except Exception as e:
-        logger.error(f"❌ WebSocket 错误 (客户端 {client_id}): {e}")
+        logger.error(f"WebSocket error (client {client_id}): {e}")
         logger.error(traceback.format_exc())
     finally:
-        logger.info(f"WebSocket 客户端 {client_id} 已关闭")
+        logger.info(f"WebSocket client {client_id} closed")

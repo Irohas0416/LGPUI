@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-Focus Guard 前端 HTTP 服务器启动脚本
+Focus Guard frontend HTTP server startup script
 """
 
 import http.server
@@ -16,64 +16,64 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 class UTF8RequestHandler(http.server.SimpleHTTPRequestHandler):
-    """支持 UTF-8 编码的 HTTP 请求处理器"""
-    
+    """HTTP request handler with UTF-8 encoding support"""
+
     def end_headers(self):
-        """在响应头中添加 UTF-8 字符编码"""
-        # 为 HTML 文件添加 UTF-8 字符编码
+        """Add UTF-8 character encoding to response headers"""
+        # Add UTF-8 character encoding for HTML files
         if self.path.endswith('.html'):
             self.send_header('Content-Type', 'text/html; charset=utf-8')
         super().end_headers()
-    
+
     def do_GET(self):
-        """处理 GET 请求"""
-        # 默认返回 index.html
+        """Handle GET requests"""
+        # Default to index.html
         if self.path == '/':
             self.path = '/index.html'
         return super().do_GET()
-    
+
     def log_message(self, format, *args):
-        """自定义日志格式"""
+        """Custom log format"""
         logger.info("%s - %s" % (self.address_string(), format % args))
 
 if __name__ == "__main__":
     try:
-        # 获取脚本所在目录
+        # Get script directory
         script_dir = os.path.dirname(os.path.abspath(__file__))
         os.chdir(script_dir)
-        
-        # 检查 index.html 是否存在
+
+        # Check if index.html exists
         if not os.path.exists('index.html'):
-            logger.error("错误: 找不到 index.html 文件")
-            logger.error(f"当前目录: {os.getcwd()}")
+            logger.error("Error: index.html file not found")
+            logger.error(f"Current directory: {os.getcwd()}")
             sys.exit(1)
-        
+
         host = "127.0.0.1"
         port = 8080
-        
+
         Handler = UTF8RequestHandler
-        
-        # 防止地址已在使用的错误
+
+        # Prevent address already in use error
         socketserver.TCPServer.allow_reuse_address = True
-        
+
         with socketserver.TCPServer((host, port), Handler) as httpd:
-            logger.info(f"✅ 前端 HTTP 服务器启动成功")
-            logger.info(f"监听地址: {host}:{port}")
-            logger.info(f"访问地址: http://{host}:{port}")
-            logger.info(f"字符编码: UTF-8")
-            logger.info(f"按 Ctrl+C 停止服务器")
+            logger.info(f"Frontend HTTP server started successfully")
+            logger.info(f"Listening on: {host}:{port}")
+            logger.info(f"Access URL: http://{host}:{port}")
+            logger.info(f"Character encoding: UTF-8")
+            logger.info(f"Press Ctrl+C to stop the server")
             logger.info("")
-            
+
             httpd.serve_forever()
     except OSError as e:
         if "Address already in use" in str(e):
-            logger.error(f"❌ 端口 {port} 已被占用，请先关闭其他程序或更换端口")
+            logger.error(f"Port {port} is already in use, please close other programs or change port")
         else:
-            logger.error(f"❌ 错误: {e}")
+            logger.error(f"Error: {e}")
         sys.exit(1)
     except Exception as e:
-        logger.error(f"❌ 错误: {e}")
+        logger.error(f"Error: {e}")
         sys.exit(1)
     except KeyboardInterrupt:
-        logger.info("\n✅ 服务器已停止")
+        logger.info("\nServer stopped")
         sys.exit(0)

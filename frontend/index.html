@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>焦点卫士 - Focus Guard</title>
+  <title>Focus Guard</title>
   <style>
     * { box-sizing: border-box; }
     body { 
@@ -135,10 +135,10 @@
 </head>
 <body>
   <div class="container">
-    <h2>🎯 焦点卫士 (Focus Guard)</h2>
+    <h2>Focus Guard</h2>
 
     <div class="info">
-      💡 使用说明：点击"启动"允许摄像头访问，系统将实时检测您是否专注于屏幕前。
+      Instructions: Click "Start" to allow camera access. The system will detect whether you are focused on the screen in real-time.
     </div>
 
     <div class="wrap">
@@ -149,15 +149,15 @@
     <div id="errorMsg" class="error-msg"></div>
 
     <div class="controls">
-      <button id="btnStart">启动</button>
-      <button id="btnStop" disabled>停止</button>
-      <button id="btnTest">测试连接</button>
+      <button id="btnStart">Start</button>
+      <button id="btnStop" disabled>Stop</button>
+      <button id="btnTest">Test Connection</button>
       <label>
-        帧率:
+        Frame Rate:
         <input id="fps" type="range" min="1" max="15" value="8" />
         <span id="fpsVal">8</span> FPS
       </label>
-      <span id="status" class="badge">未连接</span>
+      <span id="status" class="badge">Not Connected</span>
       <span id="detail"></span>
     </div>
   </div>
@@ -183,7 +183,7 @@
     let lastResult = null;
 
     function showError(message) {
-      errorMsg.textContent = '❌ ' + message;
+      errorMsg.textContent = 'Error: ' + message;
       errorMsg.classList.add('show');
       setTimeout(() => errorMsg.classList.remove('show'), 5000);
     }
@@ -193,23 +193,23 @@
     }
 
     async function testConnection() {
-      console.log("测试后端连接...");
+      console.log("Testing backend connection...");
       const hostname = window.location.hostname || 'localhost';
       const url = `http://${hostname}:8000/health`;
-      
+
       try {
         const response = await fetch(url);
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}: ${response.statusText}`);
         }
         const data = await response.json();
-        console.log("✅ 后端响应:", data);
-        alert(`✅ 后端连接成功!\n\n${JSON.stringify(data, null, 2)}`);
+        console.log("Backend response:", data);
+        alert(`Backend connection successful!\n\n${JSON.stringify(data, null, 2)}`);
       } catch (err) {
-        console.error("❌ 连接失败:", err);
-        const msg = `❌ 后端连接失败\n\n${err.message}\n\n请确保后端在 ${url} 运行`;
+        console.error("Connection failed:", err);
+        const msg = `Backend connection failed\n\n${err.message}\n\nPlease ensure backend is running at ${url}`;
         alert(msg);
-        showError(`后端连接失败: ${err.message}`);
+        showError(`Backend connection failed: ${err.message}`);
       }
     }
 
@@ -221,10 +221,10 @@
 
     async function startCamera() {
       try {
-        console.log("请求摄像头访问...");
+        console.log("Requesting camera access...");
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { 
-            width: { ideal: 640 }, 
+          video: {
+            width: { ideal: 640 },
             height: { ideal: 480 },
             facingMode: 'user'
           },
@@ -232,13 +232,13 @@
         });
         video.srcObject = stream;
         await video.play();
-        console.log("✅ 摄像头已启动");
+        console.log("Camera started");
         hideError();
       } catch (err) {
-        console.error("❌ 摄像头错误:", err);
-        const msg = err.name === 'NotAllowedError' 
-          ? '摄像头访问被拒绝，请允许浏览器访问摄像头'
-          : '摄像头错误: ' + err.message;
+        console.error("Camera error:", err);
+        const msg = err.name === 'NotAllowedError'
+          ? 'Camera access denied. Please allow browser to access camera'
+          : 'Camera error: ' + err.message;
         setBadge(msg, false);
         showError(msg);
         throw err;
@@ -249,34 +249,34 @@
       if (video.videoWidth > 0 && video.videoHeight > 0) {
         overlay.width = video.videoWidth;
         overlay.height = video.videoHeight;
-        console.log(`Canvas 大小: ${overlay.width}x${overlay.height}`);
+        console.log(`Canvas size: ${overlay.width}x${overlay.height}`);
       }
     }
 
     function drawDetections(result) {
       if (!result) return;
-      
+
       ctx.clearRect(0, 0, overlay.width, overlay.height);
 
-      // 绘制状态文本
+      // Draw status text
       const focused = result.focused;
-      const statusText = focused ? "✅ 已专注" : "⚠️ 未专注";
+      const statusText = focused ? "Focused" : "Not Focused";
       const score = result.focus_score ?? 0;
       const reason = result.reason ?? "";
-      
-      // 设置文本样式
+
+      // Set text style
       ctx.font = "bold 20px sans-serif";
       ctx.fillStyle = focused ? "#10b981" : "#ef4444";
       ctx.strokeStyle = "white";
       ctx.lineWidth = 3;
-      
-      const text = `${statusText}  分数=${score.toFixed(2)}  (${reason})`;
-      
-      // 文字描边
+
+      const text = `${statusText}  Score=${score.toFixed(2)}  (${reason})`;
+
+      // Text outline
       ctx.strokeText(text, 10, 30);
       ctx.fillText(text, 10, 30);
 
-      // 绘制检测框
+      // Draw detection boxes
       const dets = result.detections || [];
       for (const d of dets) {
         const x1 = d.x1 * overlay.width;
@@ -286,23 +286,23 @@
         const w = x2 - x1;
         const h = y2 - y1;
 
-        // 根据标签设置颜色
+        // Set color based on label
         const isPerson = d.label === 'person';
         ctx.strokeStyle = isPerson ? "#10b981" : "#3b82f6";
         ctx.lineWidth = 3;
         ctx.strokeRect(x1, y1, w, h);
 
-        // 绘制标签
+        // Draw label
         const label = `${d.label} ${(d.conf ?? 0).toFixed(2)}`;
         ctx.font = "14px sans-serif";
         ctx.fillStyle = ctx.strokeStyle;
-        
-        // 标签背景
+
+        // Label background
         const labelY = Math.max(20, y1 - 6);
         const metrics = ctx.measureText(label);
         ctx.fillRect(x1, labelY - 16, metrics.width + 8, 20);
-        
-        // 标签文字
+
+        // Label text
         ctx.fillStyle = "white";
         ctx.fillText(label, x1 + 4, labelY);
       }
@@ -311,33 +311,33 @@
     async function connectWS() {
       const hostname = window.location.hostname || 'localhost';
       const wsUrl = `ws://${hostname}:8000/ws`;
-      
-      console.log("正在连接到:", wsUrl);
-      console.log("当前页面:", window.location.href);
-      
+
+      console.log("Connecting to:", wsUrl);
+      console.log("Current page:", window.location.href);
+
       ws = new WebSocket(wsUrl);
       ws.binaryType = "arraybuffer";
 
       return new Promise((resolve, reject) => {
         ws.onopen = () => {
-          console.log("✅ WebSocket 已连接");
-          setBadge("已连接", true);
+          console.log("WebSocket connected");
+          setBadge("Connected", true);
           hideError();
           resolve();
         };
 
         ws.onerror = (err) => {
-          console.error("❌ WebSocket 错误:", err);
-          setBadge("连接错误", false);
-          showError("WebSocket 连接错误");
+          console.error("WebSocket error:", err);
+          setBadge("Connection Error", false);
+          showError("WebSocket connection error");
           reject(err);
         };
 
         ws.onclose = (event) => {
-          console.log("WebSocket 已断开", event.code, event.reason);
-          setBadge("已断开", false);
+          console.log("WebSocket disconnected", event.code, event.reason);
+          setBadge("Disconnected", false);
           if (event.code !== 1000) {
-            showError(`WebSocket 异常断开: ${event.code} ${event.reason}`);
+            showError(`WebSocket abnormal disconnect: ${event.code} ${event.reason}`);
           }
         };
 
@@ -345,16 +345,16 @@
           try {
             const result = JSON.parse(ev.data);
             lastResult = result;
-            
+
             if (result.error) {
-              console.error("服务器错误:", result.error);
+              console.error("Server error:", result.error);
               return;
             }
-            
-            detailEl.textContent = `帧=${result.frame || 0} | 延迟=${result.timestamp ? (Date.now() - result.timestamp) : 0}ms`;
+
+            detailEl.textContent = `Frame=${result.frame || 0} | Latency=${result.timestamp ? (Date.now() - result.timestamp) : 0}ms`;
             drawDetections(result);
           } catch (err) {
-            console.error("解析响应错误:", err);
+            console.error("Response parsing error:", err);
           }
         };
       });
@@ -366,12 +366,12 @@
 
       const tick = async () => {
         if (!ws || ws.readyState !== WebSocket.OPEN) {
-          console.warn("WebSocket 未就绪");
+          console.warn("WebSocket not ready");
           return;
         }
         if (busy) return;
         if (video.videoWidth === 0 || video.videoHeight === 0) {
-          console.warn("视频尺寸无效");
+          console.warn("Invalid video dimensions");
           return;
         }
 
@@ -383,43 +383,43 @@
 
           capCanvas.toBlob(async (blob) => {
             if (!blob) {
-              console.error("无法生成图像 blob");
+              console.error("Unable to generate image blob");
               busy = false;
               return;
             }
-            
+
             try {
               const buf = await blob.arrayBuffer();
               if (ws && ws.readyState === WebSocket.OPEN) {
                 ws.send(buf);
               }
             } catch (err) {
-              console.error("发送数据错误:", err);
+              console.error("Error sending data:", err);
             } finally {
               busy = false;
             }
           }, "image/jpeg", 0.7);
         } catch (err) {
-          console.error("捕获帧错误:", err);
+          console.error("Error capturing frame:", err);
           busy = false;
         }
       };
 
       const fps = Number(fpsInput.value);
       timer = setInterval(tick, Math.floor(1000 / fps));
-      console.log(`启动帧循环: ${fps} FPS`);
+      console.log(`Starting frame loop: ${fps} FPS`);
     }
 
     function stopAll() {
-      console.log("停止所有服务...");
-      
+      console.log("Stopping all services...");
+
       if (timer) {
         clearInterval(timer);
         timer = null;
       }
 
       if (ws) {
-        ws.close(1000, "用户停止");
+        ws.close(1000, "User stopped");
         ws = null;
       }
 
@@ -429,12 +429,12 @@
       }
 
       ctx.clearRect(0, 0, overlay.width, overlay.height);
-      setBadge("已停止", false);
+      setBadge("Stopped", false);
       detailEl.textContent = '';
       btnStart.disabled = false;
       btnStop.disabled = true;
-      
-      console.log("✅ 已停止");
+
+      console.log("Stopped");
     }
 
     btnStart.onclick = async () => {
@@ -442,36 +442,36 @@
       btnStop.disabled = false;
 
       try {
-        console.log("启动应用...");
-        
-        // 启动摄像头
+        console.log("Starting application...");
+
+        // Start camera
         await startCamera();
-        
-        // 设置画布大小
+
+        // Set canvas size
         video.addEventListener('loadedmetadata', resizeOverlay);
         resizeOverlay();
         window.addEventListener('resize', resizeOverlay);
 
-        // 连接 WebSocket
+        // Connect WebSocket
         await connectWS();
-        
-        // 启动帧循环
+
+        // Start frame loop
         startLoop();
-        
-        console.log("✅ 应用启动成功");
+
+        console.log("Application started successfully");
       } catch (err) {
-        console.error("❌ 启动失败:", err);
-        setBadge("启动错误", false);
-        showError("启动失败: " + err.message);
+        console.error("Startup failed:", err);
+        setBadge("Startup Error", false);
+        showError("Startup failed: " + err.message);
         stopAll();
       }
     };
 
     btnStop.onclick = () => stopAll();
-    
+
     btnTest.onclick = testConnection;
 
-    // 页面卸载时清理
+    // Cleanup on page unload
     window.addEventListener('beforeunload', stopAll);
   </script>
 </body>

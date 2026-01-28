@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """
-Focus Guard 后端启动脚本
-监听所有接口 (0.0.0.0:8000) 而不仅仅是 localhost
+Focus Guard backend startup script
+Listens on all interfaces (0.0.0.0:8000) not just localhost
 """
 
 import uvicorn
@@ -16,14 +16,14 @@ logger = logging.getLogger(__name__)
 
 if __name__ == "__main__":
     try:
-        logger.info("🚀 启动 Focus Guard 后端服务器...")
-        logger.info("监听地址: 0.0.0.0:8000")
-        logger.info("可以从以下地址访问:")
+        logger.info("Starting Focus Guard backend server...")
+        logger.info("Listening on: 0.0.0.0:8000")
+        logger.info("Can be accessed from:")
         logger.info("  - HTTP: http://127.0.0.1:8000")
         logger.info("  - WebSocket: ws://127.0.0.1:8000/ws")
-        logger.info("  - 健康检查: http://127.0.0.1:8000/health")
+        logger.info("  - Health check: http://127.0.0.1:8000/health")
         logger.info("")
-        
+
         uvicorn.run(
             "server:app",
             host="0.0.0.0",
@@ -32,9 +32,9 @@ if __name__ == "__main__":
             log_level="info"
         )
     except KeyboardInterrupt:
-        logger.info("\n✅ 服务器已停止")
+        logger.info("\nServer stopped")
         sys.exit(0)
     except Exception as e:
-        logger.error(f"❌ 启动失败: {e}")
+        logger.error(f"Startup failed: {e}")
         sys.exit(1)
 
