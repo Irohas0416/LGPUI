@@ -1,7 +1,5 @@
 #!/usr/bin/env python
-"""
-Focus Guard frontend HTTP server startup script
-"""
+
 
 import http.server
 import socketserver

@@ -1,8 +1,5 @@
 #!/usr/bin/env python
-"""
-Focus Guard backend startup script
-Listens on all interfaces (0.0.0.0:8000) not just localhost
-"""
+
 
 import uvicorn
 import logging
@@ -17,11 +14,11 @@ logger = logging.getLogger(__name__)
 if __name__ == "__main__":
     try:
         logger.info("Starting Focus Guard backend server...")
-        logger.info("Listening on: 0.0.0.0:8000")
+        logger.info("Listening on: 0.0.0.0:8080")
         logger.info("Can be accessed from:")
-        logger.info("  - HTTP: http://127.0.0.1:8000")
-        logger.info("  - WebSocket: ws://127.0.0.1:8000/ws")
-        logger.info("  - Health check: http://127.0.0.1:8000/health")
+        logger.info("  - HTTP: http://127.0.0.1:8080")
+        logger.info("  - WebSocket: ws://127.0.0.1:8080/ws")
+        logger.info("  - Health check: http://127.0.0.1:8080/health")
         logger.info("")
 
         uvicorn.run(
