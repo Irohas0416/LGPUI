@@ -1,6 +1,5 @@
 ---
 title: FOCUS GUARD
-emoji: 💻
 colorFrom: green
 colorTo: red
 sdk: docker
