@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+.env
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Data and outputs (optional: uncomment if you don’t want to track large files)
+# data_preparation/raw/
+# data_preparation/processed/*.npy
+# evaluation/logs/
+# evaluation/results/
+
+# Model checkpoints (uncomment to ignore .pt files)
+# *.pt
+
+# Project
+docs/
+
+# OS
+.DS_Store
+Thumbs.db
