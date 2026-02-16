@@ -1,0 +1,4 @@
+# Stage 1: face mesh + test UI (no torch)
+mediapipe>=0.10.14
+opencv-python>=4.8.0
+numpy>=1.24.0
