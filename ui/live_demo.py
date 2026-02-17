@@ -125,10 +125,22 @@ def main():
     parser.add_argument("--alpha", type=float, default=0.4, help="S_face weight")
     parser.add_argument("--beta", type=float, default=0.6, help="S_eye weight")
     parser.add_argument("--threshold", type=float, default=0.55, help="Score >= this = FOCUSED (higher = stricter)")
+    parser.add_argument("--eye-model", type=str, default=None, help="Path to eye model (YOLO .pt or MobileNet .pt); omit = geometry only")
+    parser.add_argument("--eye-backend", type=str, default="auto", choices=["auto", "mobilenet", "yolo", "geometric"], help="Eye model backend (auto = detect from file)")
+    parser.add_argument("--eye-blend", type=float, default=0.5, help="Blend: (1-blend)*geo + blend*model when model loaded")
     args = parser.parse_args()
 
-    print("[DEMO] Face mesh + head pose + eye behaviour (Stage 2)")
-    pipeline = FaceMeshPipeline(max_angle=args.max_angle, alpha=args.alpha, beta=args.beta, threshold=args.threshold)
+    eye_mode = " + model" if args.eye_model else " only"
+    print("[DEMO] Face mesh + head pose + eye (geometry" + eye_mode + ")")
+    pipeline = FaceMeshPipeline(
+        max_angle=args.max_angle,
+        alpha=args.alpha,
+        beta=args.beta,
+        threshold=args.threshold,
+        eye_model_path=args.eye_model,
+        eye_backend=args.eye_backend,
+        eye_blend=args.eye_blend,
+    )
 
     cap = cv2.VideoCapture(args.camera)
     if not cap.isOpened():
@@ -161,6 +173,11 @@ def main():
                     draw_contours(frame, lm, w, h)
                 draw_eyes_and_irises(frame, lm, w, h)
                 pipeline.head_pose.draw_axes(frame, lm)
+                if result.get("left_bbox") and result.get("right_bbox"):
+                    lx1, ly1, lx2, ly2 = result["left_bbox"]
+                    rx1, ry1, rx2, ry2 = result["right_bbox"]
+                    cv2.rectangle(frame, (lx1, ly1), (lx2, ly2), YELLOW, 1)
+                    cv2.rectangle(frame, (rx1, ry1), (rx2, ry2), YELLOW, 1)
 
             # Status bar: FOCUSED / NOT FOCUSED; YAWN when mouth open (sleepy)
             status = "FOCUSED" if result["is_focused"] else "NOT FOCUSED"
@@ -173,7 +190,8 @@ def main():
                 cv2.putText(frame, "YAWN", (10, 75), FONT, 0.7, ORANGE, 2, cv2.LINE_AA)
             if result["yaw"] is not None:
                 cv2.putText(frame, f"yaw:{result['yaw']:+.0f} pitch:{result['pitch']:+.0f} roll:{result['roll']:+.0f}", (w - 280, 48), FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
-            cv2.putText(frame, f"{_MESH_NAMES[mesh_mode]}  FPS: {fps:.0f}", (w - 200, 28), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
+            eye_label = f"eye:{pipeline.eye_classifier.name}" if pipeline.has_eye_model else "eye:geo"
+            cv2.putText(frame, f"{_MESH_NAMES[mesh_mode]}  {eye_label}  FPS: {fps:.0f}", (w - 320, 28), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
             cv2.putText(frame, "q:quit  m:mesh", (w - 140, 48), FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
 
             cv2.imshow("FocusGuard", frame)
