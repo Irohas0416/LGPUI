@@ -1,4 +1,6 @@
-# Stage 1: face mesh + test UI (no torch)
+# Face mesh + head pose + eye behaviour (Stage 2); eye CNN needs torch
 mediapipe>=0.10.14
 opencv-python>=4.8.0
 numpy>=1.24.0
+torch>=2.0.0
+torchvision>=0.15.0

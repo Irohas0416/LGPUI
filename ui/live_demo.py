@@ -119,12 +119,16 @@ def draw_eyes_and_irises(frame, landmarks, w, h):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="FocusGuard — Face mesh (Stage 1)")
+    parser = argparse.ArgumentParser(description="FocusGuard — Face mesh + focus (Stage 2)")
     parser.add_argument("--camera", type=int, default=0, help="Camera index")
+    parser.add_argument("--max-angle", type=float, default=22.0, help="Max head angle for S_face (deg), smaller = tighter")
+    parser.add_argument("--alpha", type=float, default=0.4, help="S_face weight")
+    parser.add_argument("--beta", type=float, default=0.6, help="S_eye weight")
+    parser.add_argument("--threshold", type=float, default=0.55, help="Score >= this = FOCUSED (higher = stricter)")
     args = parser.parse_args()
 
-    print("[DEMO] Face mesh only (Stage 1)")
-    pipeline = FaceMeshPipeline()
+    print("[DEMO] Face mesh + head pose + eye behaviour (Stage 2)")
+    pipeline = FaceMeshPipeline(max_angle=args.max_angle, alpha=args.alpha, beta=args.beta, threshold=args.threshold)
 
     cap = cv2.VideoCapture(args.camera)
     if not cap.isOpened():
@@ -156,10 +160,21 @@ def main():
                 elif mesh_mode == MESH_CONTOURS:
                     draw_contours(frame, lm, w, h)
                 draw_eyes_and_irises(frame, lm, w, h)
+                pipeline.head_pose.draw_axes(frame, lm)
 
-            cv2.rectangle(frame, (0, 0), (w, 28), (0, 0, 0), -1)
-            cv2.putText(frame, f"{_MESH_NAMES[mesh_mode]}  FPS: {fps:.0f}", (10, 20), FONT, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
-            cv2.putText(frame, "q:quit  m:mesh", (w - 140, 20), FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
+            # Status bar: FOCUSED / NOT FOCUSED; YAWN when mouth open (sleepy)
+            status = "FOCUSED" if result["is_focused"] else "NOT FOCUSED"
+            status_color = GREEN if result["is_focused"] else RED
+            cv2.rectangle(frame, (0, 0), (w, 55), (0, 0, 0), -1)
+            cv2.putText(frame, status, (10, 28), FONT, 0.8, status_color, 2, cv2.LINE_AA)
+            mar_str = f" MAR:{result['mar']:.2f}" if result.get("mar") is not None else ""
+            cv2.putText(frame, f"S_face:{result['s_face']:.2f} S_eye:{result['s_eye']:.2f}{mar_str} score:{result['raw_score']:.2f}", (10, 48), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
+            if result.get("is_yawning"):
+                cv2.putText(frame, "YAWN", (10, 75), FONT, 0.7, ORANGE, 2, cv2.LINE_AA)
+            if result["yaw"] is not None:
+                cv2.putText(frame, f"yaw:{result['yaw']:+.0f} pitch:{result['pitch']:+.0f} roll:{result['roll']:+.0f}", (w - 280, 48), FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
+            cv2.putText(frame, f"{_MESH_NAMES[mesh_mode]}  FPS: {fps:.0f}", (w - 200, 28), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
+            cv2.putText(frame, "q:quit  m:mesh", (w - 140, 48), FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
 
             cv2.imshow("FocusGuard", frame)
 
