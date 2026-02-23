@@ -1,5 +1,3 @@
-# Stage 1 demo — webcam + face mesh overlay
-
 import argparse
 import os
 import sys
@@ -13,10 +11,9 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from ui.pipeline import FaceMeshPipeline
-from models.face_mesh.face_mesh import FaceMeshDetector
+from ui.pipeline import FaceMeshPipeline, MLPPipeline
+from models.pretrained.face_mesh.face_mesh import FaceMeshDetector
 
-# Drawing
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 CYAN = (255, 255, 0)
 GREEN = (0, 255, 0)
@@ -119,35 +116,43 @@ def draw_eyes_and_irises(frame, landmarks, w, h):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="FocusGuard — Face mesh + focus (Stage 2)")
-    parser.add_argument("--camera", type=int, default=0, help="Camera index")
-    parser.add_argument("--max-angle", type=float, default=22.0, help="Max head angle for S_face (deg), smaller = tighter")
-    parser.add_argument("--alpha", type=float, default=0.4, help="S_face weight")
-    parser.add_argument("--beta", type=float, default=0.6, help="S_eye weight")
-    parser.add_argument("--threshold", type=float, default=0.55, help="Score >= this = FOCUSED (higher = stricter)")
-    parser.add_argument("--eye-model", type=str, default=None, help="Path to eye model (YOLO .pt or MobileNet .pt); omit = geometry only")
-    parser.add_argument("--eye-backend", type=str, default="auto", choices=["auto", "mobilenet", "yolo", "geometric"], help="Eye model backend (auto = detect from file)")
-    parser.add_argument("--eye-blend", type=float, default=0.5, help="Blend: (1-blend)*geo + blend*model when model loaded")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--camera", type=int, default=0)
+    parser.add_argument("--mlp", action="store_true", help="Use MLP model only (load latest from MLP/models/)")
+    parser.add_argument("--mlp-dir", type=str, default=None, help="MLP models dir (default: shared/MLP/models)")
+    parser.add_argument("--max-angle", type=float, default=22.0)
+    parser.add_argument("--alpha", type=float, default=0.4)
+    parser.add_argument("--beta", type=float, default=0.6)
+    parser.add_argument("--threshold", type=float, default=0.55)
+    parser.add_argument("--eye-model", type=str, default=None)
+    parser.add_argument("--eye-backend", type=str, default="yolo", choices=["yolo", "geometric"])
+    parser.add_argument("--eye-blend", type=float, default=0.5)
     args = parser.parse_args()
 
-    eye_mode = " + model" if args.eye_model else " only"
-    print("[DEMO] Face mesh + head pose + eye (geometry" + eye_mode + ")")
-    pipeline = FaceMeshPipeline(
-        max_angle=args.max_angle,
-        alpha=args.alpha,
-        beta=args.beta,
-        threshold=args.threshold,
-        eye_model_path=args.eye_model,
-        eye_backend=args.eye_backend,
-        eye_blend=args.eye_blend,
-    )
+    use_mlp_only = args.mlp
+
+    if use_mlp_only:
+        print("[DEMO] MLP only — loading latest from MLP/models/")
+        pipeline = MLPPipeline(model_dir=args.mlp_dir)
+    else:
+        eye_mode = " + model" if args.eye_model else " only"
+        print("[DEMO] Face mesh + head pose + eye (geometry" + eye_mode + ")")
+        pipeline = FaceMeshPipeline(
+            max_angle=args.max_angle,
+            alpha=args.alpha,
+            beta=args.beta,
+            threshold=args.threshold,
+            eye_model_path=args.eye_model,
+            eye_backend=args.eye_backend,
+            eye_blend=args.eye_blend,
+        )
 
     cap = cv2.VideoCapture(args.camera)
     if not cap.isOpened():
         print("[DEMO] ERROR: Cannot open camera")
         return
 
-    print("[DEMO] q = quit, m = cycle mesh mode (full / contours / off)")
+    print("[DEMO] q = quit, m = cycle mesh (full/contours/off)" if not use_mlp_only else "[DEMO] q = quit, m = mesh")
     prev_time = time.time()
     fps = 0.0
     mesh_mode = MESH_FULL
@@ -172,27 +177,32 @@ def main():
                 elif mesh_mode == MESH_CONTOURS:
                     draw_contours(frame, lm, w, h)
                 draw_eyes_and_irises(frame, lm, w, h)
-                pipeline.head_pose.draw_axes(frame, lm)
+                if not use_mlp_only:
+                    pipeline.head_pose.draw_axes(frame, lm)
                 if result.get("left_bbox") and result.get("right_bbox"):
                     lx1, ly1, lx2, ly2 = result["left_bbox"]
                     rx1, ry1, rx2, ry2 = result["right_bbox"]
                     cv2.rectangle(frame, (lx1, ly1), (lx2, ly2), YELLOW, 1)
                     cv2.rectangle(frame, (rx1, ry1), (rx2, ry2), YELLOW, 1)
 
-            # Status bar: FOCUSED / NOT FOCUSED; YAWN when mouth open (sleepy)
             status = "FOCUSED" if result["is_focused"] else "NOT FOCUSED"
             status_color = GREEN if result["is_focused"] else RED
             cv2.rectangle(frame, (0, 0), (w, 55), (0, 0, 0), -1)
             cv2.putText(frame, status, (10, 28), FONT, 0.8, status_color, 2, cv2.LINE_AA)
-            mar_str = f" MAR:{result['mar']:.2f}" if result.get("mar") is not None else ""
-            cv2.putText(frame, f"S_face:{result['s_face']:.2f} S_eye:{result['s_eye']:.2f}{mar_str} score:{result['raw_score']:.2f}", (10, 48), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
-            if result.get("is_yawning"):
-                cv2.putText(frame, "YAWN", (10, 75), FONT, 0.7, ORANGE, 2, cv2.LINE_AA)
-            if result["yaw"] is not None:
-                cv2.putText(frame, f"yaw:{result['yaw']:+.0f} pitch:{result['pitch']:+.0f} roll:{result['roll']:+.0f}", (w - 280, 48), FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
-            eye_label = f"eye:{pipeline.eye_classifier.name}" if pipeline.has_eye_model else "eye:geo"
-            cv2.putText(frame, f"{_MESH_NAMES[mesh_mode]}  {eye_label}  FPS: {fps:.0f}", (w - 320, 28), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
-            cv2.putText(frame, "q:quit  m:mesh", (w - 140, 48), FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
+            if use_mlp_only:
+                cv2.putText(frame, "MLP", (10, 48), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
+                cv2.putText(frame, f"FPS: {fps:.0f}", (w - 80, 28), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
+                cv2.putText(frame, "q:quit  m:mesh", (w - 120, 48), FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
+            else:
+                mar_str = f" MAR:{result['mar']:.2f}" if result.get("mar") is not None else ""
+                cv2.putText(frame, f"S_face:{result['s_face']:.2f} S_eye:{result['s_eye']:.2f}{mar_str} score:{result['raw_score']:.2f}", (10, 48), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
+                if result.get("is_yawning"):
+                    cv2.putText(frame, "YAWN", (10, 75), FONT, 0.7, ORANGE, 2, cv2.LINE_AA)
+                if result["yaw"] is not None:
+                    cv2.putText(frame, f"yaw:{result['yaw']:+.0f} pitch:{result['pitch']:+.0f} roll:{result['roll']:+.0f}", (w - 280, 48), FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
+                eye_label = f"eye:{pipeline.eye_classifier.name}" if pipeline.has_eye_model else "eye:geo"
+                cv2.putText(frame, f"{_MESH_NAMES[mesh_mode]}  {eye_label}  FPS: {fps:.0f}", (w - 320, 28), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
+                cv2.putText(frame, "q:quit  m:mesh", (w - 140, 48), FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
 
             cv2.imshow("FocusGuard", frame)
 

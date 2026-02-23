@@ -1,7 +1,7 @@
-# Face mesh + head pose + eye behaviour (Stage 2); eye CNN needs torch
 mediapipe>=0.10.14
 opencv-python>=4.8.0
 numpy>=1.24.0
 torch>=2.0.0
 torchvision>=0.15.0
-# ultralytics  # optional: for YOLO open/closed eye classifier
+scikit-learn>=1.2.0
+joblib>=1.2.0

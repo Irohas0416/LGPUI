@@ -1,8 +1,10 @@
 # models
 
-- `face_orientation_model/` — S_face
-- `eye_behaviour_model/` — S_eye
-- `attention_score_fusion/` — fusion + smoothing
-- `face_landmarks_pretrained/` — MediaPipe FaceMesh (no training)
+- **cnn/eye_attention/** — YOLO open/closed eye classifier, crop helper, train stub
+- **mlp/** — PyTorch MLP on feature vectors (face_orientation / eye_behaviour); checkpoints under `mlp/face_orientation_model/`, `mlp/eye_behaviour_model/`
+- **geometric/face_orientation/** — head pose (solvePnP). **geometric/eye_behaviour/** — EAR, gaze, MAR
+- **pretrained/face_mesh/** — MediaPipe face landmarks (no training)
+- **attention/** — webcam feature collection (17-d), stubs for train/classifier/fusion
+- **prepare_dataset.py** — loads from `data_preparation/processed/` or synthetic; used by `mlp/train.py`
 
-`train.py` trains the MLP on feature vectors; `prepare_dataset.py` loads from `data_preparation/processed/` or synthetic.
+Run legacy MLP training: `python -m models.mlp.train`. The sklearn MLP used in the live demo is trained in `data_preparation/MLP/train_mlp.ipynb` and saved under `../MLP/models/`.
