@@ -5,3 +5,4 @@ torch>=2.0.0
 torchvision>=0.15.0
 scikit-learn>=1.2.0
 joblib>=1.2.0
+clearml>=2.0.2
