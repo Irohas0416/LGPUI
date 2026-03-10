@@ -1,18 +1,18 @@
-# Run from repo root: python -m models.train (or cd models && python train.py)
-
 import json
-import os
+import os, sys
 import random
 
-import numpy as np as np
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.optim as optim
 
-from prepare_dataset import get_dataloaders
+from clearml import Task
+
+from models.prepare_dataset import get_dataloaders
 
 CFG = {
-    "model_name": "face_orientation",  # "face_orientation" or "eye_behaviour"
+    "model_name": "face_orientation",
     "epochs": 30,
     "batch_size": 32,
     "lr": 1e-3,
@@ -22,10 +22,25 @@ CFG = {
         "face_orientation": os.path.join(os.path.dirname(__file__), "face_orientation_model"),
         "eye_behaviour": os.path.join(os.path.dirname(__file__), "eye_behaviour_model"),
     },
-    "logs_dir": os.path.join(os.path.dirname(__file__), "..", "evaluation", "logs"),
+    "logs_dir": os.path.join(os.path.dirname(__file__), "..", "..", "evaluation", "logs"),
 }
 
 
+# ==== ClearML Initialisation =============================================
+task = Task.init(
+    project_name="Focus Guard",
+    task_name=f"MLP Model Training",
+    tags=["training", "mlp_model"]
+)
+
+prefix = 'checkpoints/'+task.name+'_'+task.id+'/'
+os.makedirs(prefix, exist_ok=True)
+
+task.connect(CFG)   
+
+
+
+# ==== Model =============================================
 def set_seed(seed: int):
     random.seed(seed)
     np.random.seed(seed)
@@ -153,6 +168,16 @@ def main():
         history["train_acc"].append(round(train_acc, 4))
         history["val_loss"].append(round(val_loss, 4))
         history["val_acc"].append(round(val_acc, 4))
+
+
+        # Log scalars to ClearML
+        current_lr = optimizer.param_groups[0]['lr']
+        task.logger.report_scalar("Loss", "Train", float(train_loss), iteration=epoch)
+        task.logger.report_scalar("Accuracy", "Train", float(train_acc), iteration=epoch)    
+        task.logger.report_scalar("Loss", "Val", float(val_loss), iteration=epoch)
+        task.logger.report_scalar("Accuracy", "Val", float(val_acc), iteration=epoch)
+        task.logger.report_scalar("Learning Rate", "LR", float(current_lr), iteration=epoch)
+        task.logger.flush()
 
         marker = ""
         if val_acc > best_val_acc:

@@ -1,10 +1,10 @@
-# GAP — FocusGuard
+# FocusGuard
 
-Real-time focus estimation from webcam (head pose + eye behaviour). 
+Webcam-based focus detection: face mesh, head pose, eye (geometry or YOLO), plus an MLP trained on collected features.
 
-## Layout
+- **data_preparation/** — collect data, notebooks, processed/collected files
+- **models/** — face mesh, head pose, eye scorer, YOLO classifier, MLP training, attention feature collection
+- **evaluation/** — metrics and run logs
+- **ui/** — live demo (geometry+YOLO or MLP-only)
 
-- **data_preparation/** — Dataset team (raw data, processed, scripts)
-- **models/** — Face orientation, eye behaviour, fusion, landmarks. Training entry: `models/train.py`
-- **evaluation/** — Metrics, runs, results
-- **ui/** — Live demo + session view
+Run from here: `pip install -r requirements.txt` then `python ui/live_demo.py` or `python ui/live_demo.py --mlp`.
