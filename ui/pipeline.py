@@ -36,6 +36,9 @@ class FaceMeshPipeline:
         self.threshold = threshold
         self.eye_blend = eye_blend
 
+        if eye_model_path and not os.path.exists(eye_model_path):
+            print(f"[PIPELINE] WARNING: eye model file not found: {eye_model_path}")
+
         self.eye_classifier = load_eye_classifier(
             path=eye_model_path if eye_model_path and os.path.exists(eye_model_path) else None,
             backend=eye_backend,

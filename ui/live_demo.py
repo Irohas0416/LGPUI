@@ -125,7 +125,7 @@ def main():
     parser.add_argument("--beta", type=float, default=0.6)
     parser.add_argument("--threshold", type=float, default=0.55)
     parser.add_argument("--eye-model", type=str, default=None)
-    parser.add_argument("--eye-backend", type=str, default="yolo", choices=["yolo", "geometric"])
+    parser.add_argument("--eye-backend", type=str, default="yolo", choices=["yolo", "geometric", "cnn"])
     parser.add_argument("--eye-blend", type=float, default=0.5)
     args = parser.parse_args()
 
