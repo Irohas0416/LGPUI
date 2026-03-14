@@ -57,6 +57,9 @@ function Customise() {
       
       // 创建 JSON Blob
       const jsonString = JSON.stringify(data, null, 2);
+      // 在浏览器缓存里存一份
+      localStorage.setItem('focus_magic_backup', jsonString);
+
       const blob = new Blob([jsonString], { type: 'application/json' });
       
       // 创建临时下载链接

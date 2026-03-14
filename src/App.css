@@ -797,3 +797,93 @@ details p {
     from { opacity: 0; transform: scale(0.95); }
     to { opacity: 1; transform: scale(1); }
 }
+
+/* ================= 迎宾弹窗样式 ================= */
+.welcome-modal-overlay {
+position: fixed;
+top: 0; left: 0; right: 0; bottom: 0;
+background-color: rgba(0, 0, 0, 0.7);
+display: flex;
+justify-content: center;
+align-items: center;
+z-index: 9999;
+}
+
+.welcome-modal {
+background-color: #1e1e24;
+padding: 40px;
+border-radius: 15px;
+text-align: center;
+box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+border: 1px solid #333;
+}
+
+.welcome-modal h2 { margin-top: 0; color: #fff; }
+.welcome-modal p { margin-bottom: 30px; color: #ccc; }
+.welcome-buttons { display: flex; gap: 20px; justify-content: center; }
+
+/* ================= 左上角头像样式 (修改版) ================= */
+#top-menu {
+position: relative;
+display: flex;
+justify-content: center;
+align-items: center;
+}
+
+.avatar-container {
+position: absolute;
+left: 20px;
+cursor: pointer;
+}
+
+.avatar-circle {
+width: 40px;
+height: 40px;
+border-radius: 50%;
+display: flex;
+justify-content: center;
+align-items: center;
+font-weight: bold;
+font-size: 1.2rem;
+color: white;
+transition: all 0.3s ease;
+border: 2px solid transparent;
+}
+
+.avatar-circle.user { background-color: #555; }
+.avatar-circle.admin { background-color: #ffaa00; border-color: #fff; box-shadow: 0 0 10px rgba(255, 170, 0, 0.5); }
+/* ================= 首页按钮 2x2 响应式网格 (终极修正版) ================= */
+.home-button-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr; /* 强行平分两列，绝不妥协 */
+  gap: 20px; /* 按钮之间的间距 */
+  width: 100%;
+  max-width: 500px; /* 限制最大宽度，宽屏下也不会显得傻大黑粗 */
+  margin: 40px auto 0 auto; /* 上边距40px，左右auto保证绝对居中！ */
+}
+
+.home-button-grid .btn-main {
+  width: 100%;
+  height: 60px; /* 统一高度，像一块块整齐的砖头 */
+  margin: 0; /* 清除默认外边距 */
+  padding: 10px;
+  font-size: 1rem;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  box-sizing: border-box; /* 保证边框和内边距不会撑破格子 */
+}
+
+/* 📱 手机端专属适配 (屏幕宽度小于 600px 时自动缩放) */
+@media (max-width: 600px) {
+  .home-button-grid {
+    gap: 15px; 
+    max-width: 90%; 
+  }
+  
+  .home-button-grid .btn-main {
+    height: 50px;
+    font-size: 0.85rem; 
+  }
+}
