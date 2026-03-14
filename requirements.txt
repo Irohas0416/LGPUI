@@ -4,7 +4,7 @@ jinja2
 aiortc
 av
 mediapipe>=0.10.14
-opencv-python-headless>=4.8.0
+opencv-contrib-python>=4.8.0
 numpy>=1.24.0
 scikit-learn>=1.2.0
 joblib>=1.2.0
