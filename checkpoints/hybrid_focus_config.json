@@ -1,0 +1,10 @@
+{
+  "w_mlp": 0.6000000000000001,
+  "w_geo": 0.3999999999999999,
+  "threshold": 0.35,
+  "use_yawn_veto": true,
+  "geo_face_weight": 0.4,
+  "geo_eye_weight": 0.6,
+  "mar_yawn_threshold": 0.55,
+  "metric": "f1"
+}

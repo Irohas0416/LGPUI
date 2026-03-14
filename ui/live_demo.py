@@ -11,8 +11,11 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from ui.pipeline import FaceMeshPipeline, MLPPipeline
-from models.pretrained.face_mesh.face_mesh import FaceMeshDetector
+from ui.pipeline import (
+    FaceMeshPipeline, MLPPipeline, HybridFocusPipeline,
+    XGBoostPipeline, _latest_model_artifacts,
+)
+from models.face_mesh import FaceMeshDetector
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 CYAN = (255, 255, 0)
@@ -38,6 +41,13 @@ MESH_FULL = 0
 MESH_CONTOURS = 1
 MESH_OFF = 2
 _MESH_NAMES = ["FULL MESH", "CONTOURS", "MESH OFF"]
+
+MODE_GEO = 0
+MODE_MLP = 1
+MODE_HYBRID = 2
+MODE_XGB = 3
+_MODE_NAMES = {MODE_GEO: "GEOMETRIC", MODE_MLP: "MLP", MODE_HYBRID: "HYBRID", MODE_XGB: "XGBOOST"}
+_MODE_KEYS = {ord("1"): MODE_GEO, ord("2"): MODE_MLP, ord("3"): MODE_HYBRID, ord("4"): MODE_XGB}
 
 
 def _lm_to_px(landmarks, idx, w, h):
@@ -118,41 +128,86 @@ def draw_eyes_and_irises(frame, landmarks, w, h):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--camera", type=int, default=0)
-    parser.add_argument("--mlp", action="store_true", help="Use MLP model only (load latest from MLP/models/)")
-    parser.add_argument("--mlp-dir", type=str, default=None, help="MLP models dir (default: shared/MLP/models)")
+    parser.add_argument("--mlp-dir", type=str, default=None)
     parser.add_argument("--max-angle", type=float, default=22.0)
-    parser.add_argument("--alpha", type=float, default=0.4)
-    parser.add_argument("--beta", type=float, default=0.6)
-    parser.add_argument("--threshold", type=float, default=0.55)
     parser.add_argument("--eye-model", type=str, default=None)
-    parser.add_argument("--eye-backend", type=str, default="yolo", choices=["yolo", "geometric", "cnn"])
+    parser.add_argument("--eye-backend", type=str, default="yolo", choices=["yolo", "geometric"])
     parser.add_argument("--eye-blend", type=float, default=0.5)
+    parser.add_argument("--xgb-path", type=str, default=None)
+    parser.add_argument("--xgb", action="store_true", help="Start in XGBoost mode")
     args = parser.parse_args()
 
-    use_mlp_only = args.mlp
+    model_dir = args.mlp_dir or os.path.join(_PROJECT_ROOT, "checkpoints")
+    if not os.path.exists(model_dir):
+        model_dir = os.path.join(_PROJECT_ROOT, "MLP", "models")
 
-    if use_mlp_only:
-        print("[DEMO] MLP only — loading latest from MLP/models/")
-        pipeline = MLPPipeline(model_dir=args.mlp_dir)
+    detector = FaceMeshDetector()
+    pipelines = {}
+    available_modes = []
+
+    # 1. Geometric
+    pipelines[MODE_GEO] = FaceMeshPipeline(
+        max_angle=args.max_angle,
+        eye_model_path=args.eye_model,
+        eye_backend=args.eye_backend,
+        eye_blend=args.eye_blend,
+        detector=detector,
+    )
+    available_modes.append(MODE_GEO)
+
+    # 2. MLP & Hybrid
+    mlp_path, _, _ = _latest_model_artifacts(model_dir)
+    if mlp_path is None and not args.mlp_dir:
+        # Fallback to MLP/models
+        alt_dir = os.path.join(_PROJECT_ROOT, "MLP", "models")
+        mlp_path, _, _ = _latest_model_artifacts(alt_dir)
+        if mlp_path:
+            model_dir = alt_dir
+
+    if mlp_path is not None:
+        try:
+            pipelines[MODE_MLP] = MLPPipeline(model_dir=model_dir, detector=detector)
+            available_modes.append(MODE_MLP)
+        except Exception as e:
+            print(f"[DEMO] MLP unavailable: {e}")
+
+        try:
+            pipelines[MODE_HYBRID] = HybridFocusPipeline(
+                model_dir=model_dir,
+                eye_model_path=args.eye_model,
+                eye_backend=args.eye_backend,
+                eye_blend=args.eye_blend,
+                max_angle=args.max_angle,
+                detector=detector,
+            )
+            available_modes.append(MODE_HYBRID)
+        except Exception as e:
+            print(f"[DEMO] Hybrid unavailable: {e}")
+
+    # 3. XGBoost
+    try:
+        pipelines[MODE_XGB] = XGBoostPipeline(model_path=args.xgb_path)
+        available_modes.append(MODE_XGB)
+    except Exception as e:
+        print(f"[DEMO] XGBoost unavailable: {e}")
+
+    if args.xgb and MODE_XGB in available_modes:
+        current_mode = MODE_XGB
+        pipeline = pipelines[MODE_XGB]
     else:
-        eye_mode = " + model" if args.eye_model else " only"
-        print("[DEMO] Face mesh + head pose + eye (geometry" + eye_mode + ")")
-        pipeline = FaceMeshPipeline(
-            max_angle=args.max_angle,
-            alpha=args.alpha,
-            beta=args.beta,
-            threshold=args.threshold,
-            eye_model_path=args.eye_model,
-            eye_backend=args.eye_backend,
-            eye_blend=args.eye_blend,
-        )
+        current_mode = available_modes[0]
+        pipeline = pipelines[current_mode]
 
     cap = cv2.VideoCapture(args.camera)
     if not cap.isOpened():
         print("[DEMO] ERROR: Cannot open camera")
         return
 
-    print("[DEMO] q = quit, m = cycle mesh (full/contours/off)" if not use_mlp_only else "[DEMO] q = quit, m = mesh")
+    mode_hint = "  ".join(f"{k+1}:{_MODE_NAMES[k]}" for k in available_modes)
+    print(f"[DEMO] Available modes: {mode_hint}")
+    print(f"[DEMO] Active: {_MODE_NAMES[current_mode]}")
+    print("[DEMO] q=quit  m=mesh  1-5=switch mode")
+
     prev_time = time.time()
     fps = 0.0
     mesh_mode = MESH_FULL
@@ -169,15 +224,16 @@ def main():
             prev_time = now
 
             h, w = frame.shape[:2]
-            if result["landmarks"] is not None:
-                lm = result["landmarks"]
+            lm = result["landmarks"]
+            if lm is not None:
                 if mesh_mode == MESH_FULL:
                     draw_tessellation(frame, lm, w, h)
                     draw_contours(frame, lm, w, h)
                 elif mesh_mode == MESH_CONTOURS:
                     draw_contours(frame, lm, w, h)
                 draw_eyes_and_irises(frame, lm, w, h)
-                if not use_mlp_only:
+                
+                if hasattr(pipeline, "head_pose"):
                     pipeline.head_pose.draw_axes(frame, lm)
                 if result.get("left_bbox") and result.get("right_bbox"):
                     lx1, ly1, lx2, ly2 = result["left_bbox"]
@@ -185,24 +241,52 @@ def main():
                     cv2.rectangle(frame, (lx1, ly1), (lx2, ly2), YELLOW, 1)
                     cv2.rectangle(frame, (rx1, ry1), (rx2, ry2), YELLOW, 1)
 
+            # --- HUD ---
             status = "FOCUSED" if result["is_focused"] else "NOT FOCUSED"
             status_color = GREEN if result["is_focused"] else RED
             cv2.rectangle(frame, (0, 0), (w, 55), (0, 0, 0), -1)
             cv2.putText(frame, status, (10, 28), FONT, 0.8, status_color, 2, cv2.LINE_AA)
-            if use_mlp_only:
-                cv2.putText(frame, "MLP", (10, 48), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
-                cv2.putText(frame, f"FPS: {fps:.0f}", (w - 80, 28), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
-                cv2.putText(frame, "q:quit  m:mesh", (w - 120, 48), FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
-            else:
-                mar_str = f" MAR:{result['mar']:.2f}" if result.get("mar") is not None else ""
-                cv2.putText(frame, f"S_face:{result['s_face']:.2f} S_eye:{result['s_eye']:.2f}{mar_str} score:{result['raw_score']:.2f}", (10, 48), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
-                if result.get("is_yawning"):
-                    cv2.putText(frame, "YAWN", (10, 75), FONT, 0.7, ORANGE, 2, cv2.LINE_AA)
-                if result["yaw"] is not None:
-                    cv2.putText(frame, f"yaw:{result['yaw']:+.0f} pitch:{result['pitch']:+.0f} roll:{result['roll']:+.0f}", (w - 280, 48), FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
-                eye_label = f"eye:{pipeline.eye_classifier.name}" if pipeline.has_eye_model else "eye:geo"
-                cv2.putText(frame, f"{_MESH_NAMES[mesh_mode]}  {eye_label}  FPS: {fps:.0f}", (w - 320, 28), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
-                cv2.putText(frame, "q:quit  m:mesh", (w - 140, 48), FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
+
+            mode_label = _MODE_NAMES[current_mode]
+            cv2.putText(frame, f"{mode_label}  {_MESH_NAMES[mesh_mode]}  FPS:{fps:.0f}",
+                        (w - 340, 28), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
+
+            detail = ""
+            if current_mode == MODE_GEO:
+                sf = result.get("s_face", 0)
+                se = result.get("s_eye", 0)
+                rs = result.get("raw_score", 0)
+                mar_s = f" MAR:{result['mar']:.2f}" if result.get("mar") is not None else ""
+                detail = f"S_face:{sf:.2f} S_eye:{se:.2f}{mar_s} score:{rs:.2f}"
+            elif current_mode == MODE_MLP:
+                mp = result.get("mlp_prob", 0)
+                rs = result.get("raw_score", 0)
+                mar_s = f" MAR:{result['mar']:.2f}" if result.get("mar") is not None else ""
+                detail = f"mlp_prob:{mp:.2f} score:{rs:.2f}{mar_s}"
+            elif current_mode == MODE_HYBRID:
+                mp = result.get("mlp_prob", 0)
+                gs = result.get("geo_score", 0)
+                fs = result.get("focus_score", 0)
+                mar_s = f" MAR:{result['mar']:.2f}" if result.get("mar") is not None else ""
+                detail = f"focus:{fs:.2f} mlp:{mp:.2f} geo:{gs:.2f}{mar_s}"
+            elif current_mode == MODE_XGB:
+                rs = result.get("raw_score", 0)
+                detail = f"xgb_prob:{rs:.2f}"
+
+            cv2.putText(frame, detail, (10, 48), FONT, 0.45, WHITE, 1, cv2.LINE_AA)
+
+            if result.get("is_yawning"):
+                cv2.putText(frame, "YAWN", (10, 75), FONT, 0.7, ORANGE, 2, cv2.LINE_AA)
+
+            if result.get("yaw") is not None:
+                cv2.putText(
+                    frame,
+                    f"yaw:{result['yaw']:+.0f} pitch:{result['pitch']:+.0f} roll:{result['roll']:+.0f}",
+                    (w - 280, 48), FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA,
+                )
+
+            cv2.putText(frame, f"q:quit  m:mesh  {mode_hint}",
+                        (10, h - 10), FONT, 0.35, (150, 150, 150), 1, cv2.LINE_AA)
 
             cv2.imshow("FocusGuard", frame)
 
@@ -212,11 +296,21 @@ def main():
             elif key == ord("m"):
                 mesh_mode = (mesh_mode + 1) % 3
                 print(f"[DEMO] Mesh: {_MESH_NAMES[mesh_mode]}")
+            elif key in _MODE_KEYS:
+                requested = _MODE_KEYS[key]
+                if requested in pipelines:
+                    current_mode = requested
+                    pipeline = pipelines[current_mode]
+                    print(f"[DEMO] Switched to {_MODE_NAMES[current_mode]}")
+                else:
+                    print(f"[DEMO] {_MODE_NAMES[requested]} not available (no checkpoint)")
 
     finally:
         cap.release()
         cv2.destroyAllWindows()
-        pipeline.close()
+        for p in pipelines.values():
+            p.close()
+        detector.close()
         print("[DEMO] Done")
 
 

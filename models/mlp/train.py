@@ -6,11 +6,13 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.optim as optim
+from sklearn.metrics import f1_score, roc_auc_score
 
-from clearml import Task
+from data_preparation.prepare_dataset import get_dataloaders
 
-from models.prepare_dataset import get_dataloaders
+USE_CLEARML = False
 
+_PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CFG = {
     "model_name": "face_orientation",
     "epochs": 30,
@@ -18,25 +20,21 @@ CFG = {
     "lr": 1e-3,
     "seed": 42,
     "split_ratios": (0.7, 0.15, 0.15),
-    "checkpoints_dir": {
-        "face_orientation": os.path.join(os.path.dirname(__file__), "face_orientation_model"),
-        "eye_behaviour": os.path.join(os.path.dirname(__file__), "eye_behaviour_model"),
-    },
-    "logs_dir": os.path.join(os.path.dirname(__file__), "..", "..", "evaluation", "logs"),
+    "checkpoints_dir": os.path.join(_PROJECT_ROOT, "checkpoints"),
+    "logs_dir": os.path.join(_PROJECT_ROOT, "evaluation", "logs"),
 }
 
 
-# ==== ClearML Initialisation =============================================
-task = Task.init(
-    project_name="Focus Guard",
-    task_name=f"MLP Model Training",
-    tags=["training", "mlp_model"]
-)
-
-prefix = 'checkpoints/'+task.name+'_'+task.id+'/'
-os.makedirs(prefix, exist_ok=True)
-
-task.connect(CFG)   
+# ==== ClearML (opt-in) =============================================
+task = None
+if USE_CLEARML:
+    from clearml import Task
+    task = Task.init(
+        project_name="Focus Guard",
+        task_name="MLP Model Training",
+        tags=["training", "mlp_model"]
+    )
+    task.connect(CFG)
 
 
 
@@ -108,6 +106,10 @@ class BaseModel(nn.Module):
         total_loss = 0.0
         correct = 0
         total = 0
+        
+        all_preds = []
+        all_labels = []
+        all_probs = []
 
         for features, labels in loader:
             features, labels = features.to(device), labels.to(device)
@@ -115,10 +117,16 @@ class BaseModel(nn.Module):
             loss = criterion(outputs, labels)
 
             total_loss += loss.item() * features.size(0)
-            correct += (outputs.argmax(dim=1) == labels).sum().item()
+            preds = outputs.argmax(dim=1)
+            correct += (preds == labels).sum().item()
             total += features.size(0)
+            
+            probs = torch.softmax(outputs, dim=1)
+            all_preds.extend(preds.cpu().numpy())
+            all_labels.extend(labels.cpu().numpy())
+            all_probs.extend(probs.cpu().numpy())
 
-        return total_loss / total, correct / total
+        return total_loss / total, correct / total, np.array(all_probs), np.array(all_preds), np.array(all_labels)
 
 
 def main():
@@ -128,7 +136,7 @@ def main():
     print(f"[TRAIN] Device: {device}")
     print(f"[TRAIN] Model: {CFG['model_name']}")
 
-    train_loader, val_loader, test_loader, num_features, num_classes = get_dataloaders(
+    train_loader, val_loader, test_loader, num_features, num_classes, scaler = get_dataloaders(
         model_name=CFG["model_name"],
         batch_size=CFG["batch_size"],
         split_ratios=CFG["split_ratios"],
@@ -139,14 +147,16 @@ def main():
     criterion = nn.CrossEntropyLoss()
     optimizer = optim.Adam(model.parameters(), lr=CFG["lr"])
 
-    print(f"[TRAIN] Parameters: {sum(p.numel() for p in model.parameters()):,}")
+    param_count = sum(p.numel() for p in model.parameters())
+    print(f"[TRAIN] Parameters: {param_count:,}")
 
-    ckpt_dir = CFG["checkpoints_dir"][CFG["model_name"]]
+    ckpt_dir = CFG["checkpoints_dir"]
     os.makedirs(ckpt_dir, exist_ok=True)
-    best_ckpt_path = os.path.join(ckpt_dir, "best_model.pt")
+    best_ckpt_path = os.path.join(ckpt_dir, "mlp_best.pt")
 
     history = {
         "model_name": CFG["model_name"],
+        "param_count": param_count,
         "epochs": [],
         "train_loss": [],
         "train_acc": [],
@@ -170,14 +180,14 @@ def main():
         history["val_acc"].append(round(val_acc, 4))
 
 
-        # Log scalars to ClearML
         current_lr = optimizer.param_groups[0]['lr']
-        task.logger.report_scalar("Loss", "Train", float(train_loss), iteration=epoch)
-        task.logger.report_scalar("Accuracy", "Train", float(train_acc), iteration=epoch)    
-        task.logger.report_scalar("Loss", "Val", float(val_loss), iteration=epoch)
-        task.logger.report_scalar("Accuracy", "Val", float(val_acc), iteration=epoch)
-        task.logger.report_scalar("Learning Rate", "LR", float(current_lr), iteration=epoch)
-        task.logger.flush()
+        if task is not None:
+            task.logger.report_scalar("Loss",          "Train", float(train_loss), iteration=epoch)
+            task.logger.report_scalar("Accuracy",      "Train", float(train_acc),  iteration=epoch)
+            task.logger.report_scalar("Loss",          "Val",   float(val_loss),   iteration=epoch)
+            task.logger.report_scalar("Accuracy",      "Val",   float(val_acc),    iteration=epoch)
+            task.logger.report_scalar("Learning Rate", "LR",    float(current_lr), iteration=epoch)
+            task.logger.flush()
 
         marker = ""
         if val_acc > best_val_acc:
@@ -191,11 +201,22 @@ def main():
     print(f"Checkpoint saved to: {best_ckpt_path}")
 
     model.load_state_dict(torch.load(best_ckpt_path, weights_only=True))
-    test_loss, test_acc = model.test_step(test_loader, criterion, device)
+    test_loss, test_acc, test_probs, test_preds, test_labels = model.test_step(test_loader, criterion, device)
+    
+    test_f1 = f1_score(test_labels, test_preds, average='weighted')
+    # Handle potentially >2 classes for AUC
+    if num_classes > 2:
+        test_auc = roc_auc_score(test_labels, test_probs, multi_class='ovr', average='weighted')
+    else:
+        test_auc = roc_auc_score(test_labels, test_probs[:, 1])
+        
     print(f"\n[TEST] Loss: {test_loss:.4f} | Accuracy: {test_acc:.2%}")
+    print(f"[TEST] F1: {test_f1:.4f} | ROC-AUC: {test_auc:.4f}")
 
     history["test_loss"] = round(test_loss, 4)
     history["test_acc"] = round(test_acc, 4)
+    history["test_f1"] = round(test_f1, 4)
+    history["test_auc"] = round(test_auc, 4)
 
     logs_dir = CFG["logs_dir"]
     os.makedirs(logs_dir, exist_ok=True)
