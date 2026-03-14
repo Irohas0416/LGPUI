@@ -306,7 +306,13 @@ class VideoTransformTrack(VideoStreamTrack):
             channel = self.get_channel()
             if channel and channel.readyState == "open":
                 try:
-                    channel.send(json.dumps({"type": "detection", "focused": is_focused, "confidence": round(confidence, 3), "detections": detections}))
+                    channel.send(json.dumps({
+                        "type": "detection",
+                        "focused": is_focused,
+                        "confidence": round(confidence, 3),
+                        "detections": [],
+                        "model": model_name,
+                    }))
                 except Exception:
                     pass
 
@@ -707,8 +713,10 @@ async def websocket_endpoint(websocket: WebSocket):
                     "type": "detection",
                     "focused": is_focused,
                     "confidence": round(confidence, 3),
+                    "detections": [],
                     "model": model_name,
                     "fc": frame_count,
+                    "frame_count": frame_count,
                 }
                 if active_pipeline is not None:
                     # Send detailed metrics for HUD
@@ -941,9 +949,13 @@ async def health_check():
 
 # ================ STATIC FILES (SPA SUPPORT) ================
 
-# Resolve static dir from this file so it works regardless of cwd
-_STATIC_DIR = Path(__file__).resolve().parent / "static"
-_ASSETS_DIR = _STATIC_DIR / "assets"
+# Resolve frontend dir from this file so it works regardless of cwd.
+# Prefer a built `dist/` app when present, otherwise fall back to `static/`.
+_BASE_DIR = Path(__file__).resolve().parent
+_DIST_DIR = _BASE_DIR / "dist"
+_STATIC_DIR = _BASE_DIR / "static"
+_FRONTEND_DIR = _DIST_DIR if (_DIST_DIR / "index.html").is_file() else _STATIC_DIR
+_ASSETS_DIR = _FRONTEND_DIR / "assets"
 
 # 1. Mount the assets folder (JS/CSS) first so /assets/* is never caught by catch-all
 if _ASSETS_DIR.is_dir():
@@ -958,7 +970,11 @@ async def serve_react_app(full_path: str, request: Request):
     if full_path.startswith("assets") or full_path.startswith("assets/"):
         raise HTTPException(status_code=404, detail="Not Found")
 
-    index_path = _STATIC_DIR / "index.html"
+    file_path = _FRONTEND_DIR / full_path
+    if full_path and file_path.is_file():
+        return FileResponse(str(file_path))
+
+    index_path = _FRONTEND_DIR / "index.html"
     if index_path.is_file():
         return FileResponse(str(index_path))
-    return {"message": "React app not found. Please run 'npm run build' and copy dist to static."}
+    return {"message": "React app not found. Please run 'npm run build' and copy dist to static if needed."}
