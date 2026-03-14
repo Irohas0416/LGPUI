@@ -33,6 +33,7 @@ env/
 .eggs/
 build/
 Thumbs.db
+ignore/
 
 # Project specific
 focus_guard.db
