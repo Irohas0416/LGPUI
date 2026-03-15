@@ -11,8 +11,6 @@ Root-level modules form the real-time inference pipeline:
 | `face_mesh.py` | BGR frame | 478 MediaPipe landmarks |
 | `head_pose.py` | Landmarks, frame size | yaw, pitch, roll, face/eye score, gaze offset, head deviation |
 | `eye_scorer.py` | Landmarks | EAR (left/right/avg), gaze ratio (h/v), MAR |
-| `eye_crop.py` | Landmarks, frame | Cropped eye region images |
-| `eye_classifier.py` | Eye crops or landmarks | Eye open/closed prediction (geometric fallback) |
 | `collect_features.py` | BGR frame | 17-d feature vector + temporal features (PERCLOS, blink rate, etc.) |
 
 ## 2. Training Scripts

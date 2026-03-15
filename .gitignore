@@ -37,6 +37,7 @@ ignore/
 
 # Project specific
 focus_guard.db
+test_focus_guard.db
 static/
 __pycache__/
 docs/

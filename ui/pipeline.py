@@ -12,18 +12,19 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
+from data_preparation.prepare_dataset import SELECTED_FEATURES
 from models.face_mesh import FaceMeshDetector
 from models.head_pose import HeadPoseEstimator
 from models.eye_scorer import EyeBehaviourScorer, compute_mar, MAR_YAWN_THRESHOLD
-from models.eye_crop import extract_eye_crops
-from models.eye_classifier import load_eye_classifier, GeometricOnlyClassifier
 from models.collect_features import FEATURE_NAMES, TemporalTracker, extract_features
+
+# Same 10 features used for MLP training (prepare_dataset) and inference
+MLP_FEATURE_NAMES = SELECTED_FEATURES["face_orientation"]
 
 _FEAT_IDX = {name: i for i, name in enumerate(FEATURE_NAMES)}
 
 
 def _clip_features(vec):
-    """Clip raw features to the same ranges used during training."""
     out = vec.copy()
     _i = _FEAT_IDX
 
@@ -49,8 +50,6 @@ def _clip_features(vec):
 
 
 class _OutputSmoother:
-    """EMA smoothing on focus score with no-face grace period."""
-
     def __init__(self, alpha: float = 0.3, grace_frames: int = 15):
         self._alpha = alpha
         self._grace = grace_frames
@@ -73,19 +72,17 @@ class _OutputSmoother:
 
 
 DEFAULT_HYBRID_CONFIG = {
-    "w_mlp": 0.7,
-    "w_geo": 0.3,
-    "threshold": 0.55,
+    "w_mlp": 0.3,
+    "w_geo": 0.7,
+    "threshold": 0.35,
     "use_yawn_veto": True,
-    "geo_face_weight": 0.4,
-    "geo_eye_weight": 0.6,
+    "geo_face_weight": 0.7,
+    "geo_eye_weight": 0.3,
     "mar_yawn_threshold": float(MAR_YAWN_THRESHOLD),
 }
 
 
 class _RuntimeFeatureEngine:
-    """Runtime feature engineering (magnitudes, velocities, variances) with EMA baselines."""
-
     _MAG_FEATURES = ["pitch", "yaw", "head_deviation", "gaze_offset", "v_gaze", "h_gaze"]
     _VEL_FEATURES = ["pitch", "yaw", "h_gaze", "v_gaze", "head_deviation", "gaze_offset"]
     _VAR_FEATURES = ["h_gaze", "v_gaze", "pitch"]
@@ -171,12 +168,9 @@ class FaceMeshPipeline:
     def __init__(
         self,
         max_angle: float = 22.0,
-        alpha: float = 0.4,
-        beta: float = 0.6,
+        alpha: float = 0.7,
+        beta: float = 0.3,
         threshold: float = 0.55,
-        eye_model_path: str | None = None,
-        eye_backend: str = "yolo",
-        eye_blend: float = 0.5,
         detector=None,
     ):
         self.detector = detector or FaceMeshDetector()
@@ -186,16 +180,6 @@ class FaceMeshPipeline:
         self.alpha = alpha
         self.beta = beta
         self.threshold = threshold
-        self.eye_blend = eye_blend
-
-        self.eye_classifier = load_eye_classifier(
-            path=eye_model_path if eye_model_path and os.path.exists(eye_model_path) else None,
-            backend=eye_backend,
-            device="cpu",
-        )
-        self._has_eye_model = not isinstance(self.eye_classifier, GeometricOnlyClassifier)
-        if self._has_eye_model:
-            print(f"[PIPELINE] Eye model: {self.eye_classifier.name}")
         self._smoother = _OutputSmoother()
 
     def process_frame(self, bgr_frame: np.ndarray) -> dict:
@@ -227,17 +211,7 @@ class FaceMeshPipeline:
         if angles is not None:
             out["yaw"], out["pitch"], out["roll"] = angles
         out["s_face"] = self.head_pose.score(landmarks, w, h)
-
-        s_eye_geo = self.eye_scorer.score(landmarks)
-        if self._has_eye_model:
-            left_crop, right_crop, left_bbox, right_bbox = extract_eye_crops(bgr_frame, landmarks)
-            out["left_bbox"] = left_bbox
-            out["right_bbox"] = right_bbox
-            s_eye_model = self.eye_classifier.predict_score([left_crop, right_crop])
-            out["s_eye"] = (1.0 - self.eye_blend) * s_eye_geo + self.eye_blend * s_eye_model
-        else:
-            out["s_eye"] = s_eye_geo
-
+        out["s_eye"] = self.eye_scorer.score(landmarks)
         out["mar"] = compute_mar(landmarks)
         out["is_yawning"] = out["mar"] > MAR_YAWN_THRESHOLD
 
@@ -248,10 +222,6 @@ class FaceMeshPipeline:
         out["is_focused"] = out["raw_score"] >= self.threshold
 
         return out
-
-    @property
-    def has_eye_model(self) -> bool:
-        return self._has_eye_model
 
     def reset_session(self):
         self._smoother.reset()
@@ -318,7 +288,7 @@ def _load_hybrid_config(model_dir: str, config_path: str | None = None):
 
 
 class MLPPipeline:
-    def __init__(self, model_dir=None, detector=None, threshold=0.5):
+    def __init__(self, model_dir=None, detector=None, threshold=0.23):
         if model_dir is None:
             # Check primary location
             model_dir = os.path.join(_PROJECT_ROOT, "MLP", "models")
@@ -332,11 +302,7 @@ class MLPPipeline:
         self._scaler = joblib.load(scaler_path)
         meta = np.load(meta_path, allow_pickle=True)
         self._feature_names = list(meta["feature_names"])
-
-        norm_feats = list(meta["norm_features"]) if "norm_features" in meta else []
-        self._engine = _RuntimeFeatureEngine(FEATURE_NAMES, norm_features=norm_feats)
-        ext_names = self._engine.extended_names
-        self._indices = [ext_names.index(n) for n in self._feature_names]
+        self._indices = [FEATURE_NAMES.index(n) for n in self._feature_names]
 
         self._detector = detector or FaceMeshDetector()
         self._owns_detector = detector is None
@@ -378,8 +344,7 @@ class MLPPipeline:
         out["s_eye"] = float(vec[_FEAT_IDX["s_eye"]])
         out["mar"] = float(vec[_FEAT_IDX["mar"]])
 
-        ext_vec = self._engine.transform(vec)
-        X = ext_vec[self._indices].reshape(1, -1).astype(np.float64)
+        X = vec[self._indices].reshape(1, -1).astype(np.float64)
         X_sc = self._scaler.transform(X)
         if hasattr(self._mlp, "predict_proba"):
             mlp_prob = float(self._mlp.predict_proba(X_sc)[0, 1])
@@ -410,9 +375,6 @@ class HybridFocusPipeline:
         self,
         model_dir=None,
         config_path: str | None = None,
-        eye_model_path: str | None = None,
-        eye_backend: str = "yolo",
-        eye_blend: float = 0.5,
         max_angle: float = 22.0,
         detector=None,
     ):
@@ -426,11 +388,7 @@ class HybridFocusPipeline:
         self._scaler = joblib.load(scaler_path)
         meta = np.load(meta_path, allow_pickle=True)
         self._feature_names = list(meta["feature_names"])
-
-        norm_feats = list(meta["norm_features"]) if "norm_features" in meta else []
-        self._engine = _RuntimeFeatureEngine(FEATURE_NAMES, norm_features=norm_feats)
-        ext_names = self._engine.extended_names
-        self._indices = [ext_names.index(n) for n in self._feature_names]
+        self._indices = [FEATURE_NAMES.index(n) for n in self._feature_names]
 
         self._cfg, self._cfg_path = _load_hybrid_config(model_dir=model_dir, config_path=config_path)
 
@@ -439,16 +397,6 @@ class HybridFocusPipeline:
         self._head_pose = HeadPoseEstimator(max_angle=max_angle)
         self._eye_scorer = EyeBehaviourScorer()
         self._temporal = TemporalTracker()
-        self._eye_blend = eye_blend
-        self.eye_classifier = load_eye_classifier(
-            path=eye_model_path if eye_model_path and os.path.exists(eye_model_path) else None,
-            backend=eye_backend,
-            device="cpu",
-        )
-        self._has_eye_model = not isinstance(self.eye_classifier, GeometricOnlyClassifier)
-        if self._has_eye_model:
-            print(f"[HYBRID] Eye model: {self.eye_classifier.name}")
-
         self.head_pose = self._head_pose
         self._smoother = _OutputSmoother()
 
@@ -457,10 +405,6 @@ class HybridFocusPipeline:
             f"w_mlp={self._cfg['w_mlp']:.2f}, w_geo={self._cfg['w_geo']:.2f}, "
             f"threshold={self._cfg['threshold']:.2f}"
         )
-
-    @property
-    def has_eye_model(self) -> bool:
-        return self._has_eye_model
 
     @property
     def config(self) -> dict:
@@ -498,15 +442,8 @@ class HybridFocusPipeline:
             out["yaw"], out["pitch"], out["roll"] = angles
 
         out["s_face"] = self._head_pose.score(landmarks, w, h)
-        s_eye_geo = self._eye_scorer.score(landmarks)
-        if self._has_eye_model:
-            left_crop, right_crop, left_bbox, right_bbox = extract_eye_crops(bgr_frame, landmarks)
-            out["left_bbox"] = left_bbox
-            out["right_bbox"] = right_bbox
-            s_eye_model = self.eye_classifier.predict_score([left_crop, right_crop])
-            out["s_eye"] = (1.0 - self._eye_blend) * s_eye_geo + self._eye_blend * s_eye_model
-        else:
-            out["s_eye"] = s_eye_geo
+        out["s_eye"] = self._eye_scorer.score(landmarks)
+        s_eye_geo = out["s_eye"]
 
         geo_score = (
             self._cfg["geo_face_weight"] * out["s_face"] +
@@ -528,8 +465,7 @@ class HybridFocusPipeline:
         }
         vec = extract_features(landmarks, w, h, self._head_pose, self._eye_scorer, self._temporal, _pre=pre)
         vec = _clip_features(vec)
-        ext_vec = self._engine.transform(vec)
-        X = ext_vec[self._indices].reshape(1, -1).astype(np.float64)
+        X = vec[self._indices].reshape(1, -1).astype(np.float64)
         X_sc = self._scaler.transform(X)
         if hasattr(self._mlp, "predict_proba"):
             mlp_prob = float(self._mlp.predict_proba(X_sc)[0, 1])
@@ -559,15 +495,12 @@ class HybridFocusPipeline:
 
 
 class XGBoostPipeline:
-    """Real-time XGBoost inference pipeline using the same feature extraction as MLPPipeline."""
-
-    # Same 10 features used during training (data_preparation.prepare_dataset.SELECTED_FEATURES)
     SELECTED = [
         'head_deviation', 's_face', 's_eye', 'h_gaze', 'pitch',
         'ear_left', 'ear_avg', 'ear_right', 'gaze_offset', 'perclos',
     ]
 
-    def __init__(self, model_path=None, threshold=0.5):
+    def __init__(self, model_path=None, threshold=0.38):
         from xgboost import XGBClassifier
 
         if model_path is None:

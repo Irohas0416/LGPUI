@@ -130,9 +130,6 @@ def main():
     parser.add_argument("--camera", type=int, default=0)
     parser.add_argument("--mlp-dir", type=str, default=None)
     parser.add_argument("--max-angle", type=float, default=22.0)
-    parser.add_argument("--eye-model", type=str, default=None)
-    parser.add_argument("--eye-backend", type=str, default="yolo", choices=["yolo", "geometric"])
-    parser.add_argument("--eye-blend", type=float, default=0.5)
     parser.add_argument("--xgb-path", type=str, default=None)
     parser.add_argument("--xgb", action="store_true", help="Start in XGBoost mode")
     args = parser.parse_args()
@@ -148,9 +145,6 @@ def main():
     # 1. Geometric
     pipelines[MODE_GEO] = FaceMeshPipeline(
         max_angle=args.max_angle,
-        eye_model_path=args.eye_model,
-        eye_backend=args.eye_backend,
-        eye_blend=args.eye_blend,
         detector=detector,
     )
     available_modes.append(MODE_GEO)
@@ -174,9 +168,6 @@ def main():
         try:
             pipelines[MODE_HYBRID] = HybridFocusPipeline(
                 model_dir=model_dir,
-                eye_model_path=args.eye_model,
-                eye_backend=args.eye_backend,
-                eye_blend=args.eye_blend,
                 max_angle=args.max_angle,
                 detector=detector,
             )
@@ -235,11 +226,6 @@ def main():
                 
                 if hasattr(pipeline, "head_pose"):
                     pipeline.head_pose.draw_axes(frame, lm)
-                if result.get("left_bbox") and result.get("right_bbox"):
-                    lx1, ly1, lx2, ly2 = result["left_bbox"]
-                    rx1, ry1, rx2, ry2 = result["right_bbox"]
-                    cv2.rectangle(frame, (lx1, ly1), (lx2, ly2), YELLOW, 1)
-                    cv2.rectangle(frame, (rx1, ry1), (rx2, ry2), YELLOW, 1)
 
             # --- HUD ---
             status = "FOCUSED" if result["is_focused"] else "NOT FOCUSED"
