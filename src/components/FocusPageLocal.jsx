@@ -1,40 +1,130 @@
 import React, { useState, useEffect, useRef } from 'react';
 
+const FLOW_STEPS = {
+  intro: 'intro',
+  permission: 'permission',
+  ready: 'ready'
+};
+
+const FOCUS_STATES = {
+  pending: 'pending',
+  focused: 'focused',
+  notFocused: 'not-focused'
+};
+
+function HelloIcon() {
+  return (
+    <svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true">
+      <circle cx="48" cy="48" r="40" fill="#ff7a52" />
+      <path d="M30 38c0-4 2.7-7 6-7s6 3 6 7" fill="none" stroke="#fff" strokeWidth="6" strokeLinecap="round" />
+      <path d="M54 38c0-4 2.7-7 6-7s6 3 6 7" fill="none" stroke="#fff" strokeWidth="6" strokeLinecap="round" />
+      <path d="M30 52c3 11 10 17 18 17s15-6 18-17" fill="none" stroke="#fff" strokeWidth="6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function CameraIcon() {
+  return (
+    <svg width="110" height="110" viewBox="0 0 110 110" aria-hidden="true">
+      <rect x="30" y="36" width="50" height="34" rx="5" fill="none" stroke="#ff7a52" strokeWidth="6" />
+      <path d="M24 72h62c0 9-7 16-16 16H40c-9 0-16-7-16-16Z" fill="none" stroke="#ff7a52" strokeWidth="6" />
+      <path d="M55 28v8" stroke="#ff7a52" strokeWidth="6" strokeLinecap="round" />
+      <circle cx="55" cy="36" r="14" fill="none" stroke="#ff7a52" strokeWidth="6" />
+      <circle cx="55" cy="36" r="4" fill="#ff7a52" />
+      <path d="M46 83h18" stroke="#ff7a52" strokeWidth="6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActive }) {
   const [currentFrame, setCurrentFrame] = useState(15);
   const [timelineEvents, setTimelineEvents] = useState([]);
   const [stats, setStats] = useState(null);
   const [availableModels, setAvailableModels] = useState([]);
   const [currentModel, setCurrentModel] = useState('mlp');
+  const [flowStep, setFlowStep] = useState(FLOW_STEPS.intro);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
+  const [focusState, setFocusState] = useState(FOCUS_STATES.pending);
+  const [cameraError, setCameraError] = useState('');
 
   const localVideoRef = useRef(null);
   const displayCanvasRef = useRef(null);
-  const pipVideoRef = useRef(null); // 用于 PiP 的隐藏 video 元素
+  const pipVideoRef = useRef(null);
   const pipStreamRef = useRef(null);
+  const previewFrameRef = useRef(null);
 
-  // 辅助函数：格式化时间
   const formatDuration = (seconds) => {
-    if (seconds === 0) return "0s";
+    if (seconds === 0) return '0s';
     const mins = Math.floor(seconds / 60);
     const secs = Math.floor(seconds % 60);
     return `${mins}m ${secs}s`;
   };
 
+  const stopPreviewLoop = () => {
+    if (previewFrameRef.current) {
+      cancelAnimationFrame(previewFrameRef.current);
+      previewFrameRef.current = null;
+    }
+  };
+
+  const startPreviewLoop = () => {
+    stopPreviewLoop();
+    const renderPreview = () => {
+      const canvas = displayCanvasRef.current;
+      const video = localVideoRef.current;
+
+      if (!canvas || !video || !cameraReady || videoManager?.isStreaming) {
+        previewFrameRef.current = null;
+        return;
+      }
+
+      if (video.readyState >= 2) {
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      }
+
+      previewFrameRef.current = requestAnimationFrame(renderPreview);
+    };
+
+    previewFrameRef.current = requestAnimationFrame(renderPreview);
+  };
+
+  const getErrorMessage = (err) => {
+    if (err?.name === 'NotAllowedError') {
+      return 'Camera permission denied. Please allow camera access.';
+    }
+    if (err?.name === 'NotFoundError') {
+      return 'No camera found. Please connect a camera.';
+    }
+    if (err?.name === 'NotReadableError') {
+      return 'Camera is already in use by another application.';
+    }
+    return err?.message || 'Unknown camera error.';
+  };
+
   useEffect(() => {
     if (!videoManager) return;
 
-    // 设置回调函数来更新时间轴
     const originalOnStatusUpdate = videoManager.callbacks.onStatusUpdate;
+    const originalOnSessionEnd = videoManager.callbacks.onSessionEnd;
+
     videoManager.callbacks.onStatusUpdate = (isFocused) => {
-      setTimelineEvents(prev => {
+      setTimelineEvents((prev) => {
         const newEvents = [...prev, { isFocused, timestamp: Date.now() }];
         if (newEvents.length > 60) newEvents.shift();
         return newEvents;
       });
+      setFocusState(isFocused ? FOCUS_STATES.focused : FOCUS_STATES.notFocused);
       if (originalOnStatusUpdate) originalOnStatusUpdate(isFocused);
     };
 
-    // 定期更新统计信息
+    videoManager.callbacks.onSessionEnd = (summary) => {
+      setFocusState(FOCUS_STATES.pending);
+      setCameraReady(false);
+      if (originalOnSessionEnd) originalOnSessionEnd(summary);
+    };
+
     const statsInterval = setInterval(() => {
       if (videoManager && videoManager.getStats) {
         setStats(videoManager.getStats());
@@ -42,22 +132,48 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
     }, 1000);
 
     return () => {
-      if (videoManager) {
-        videoManager.callbacks.onStatusUpdate = originalOnStatusUpdate;
-      }
+      videoManager.callbacks.onStatusUpdate = originalOnStatusUpdate;
+      videoManager.callbacks.onSessionEnd = originalOnSessionEnd;
       clearInterval(statsInterval);
     };
   }, [videoManager]);
 
-  // Fetch available models on mount
   useEffect(() => {
     fetch('/api/models')
-      .then(res => res.json())
-      .then(data => {
+      .then((res) => res.json())
+      .then((data) => {
         if (data.available) setAvailableModels(data.available);
         if (data.current) setCurrentModel(data.current);
       })
-      .catch(err => console.error('Failed to fetch models:', err));
+      .catch((err) => console.error('Failed to fetch models:', err));
+  }, []);
+
+  useEffect(() => {
+    if (flowStep === FLOW_STEPS.ready && cameraReady && !videoManager?.isStreaming) {
+      startPreviewLoop();
+      return;
+    }
+    stopPreviewLoop();
+  }, [cameraReady, flowStep, videoManager?.isStreaming]);
+
+  useEffect(() => {
+    if (!isActive) {
+      stopPreviewLoop();
+    }
+  }, [isActive]);
+
+  useEffect(() => {
+    return () => {
+      stopPreviewLoop();
+      if (pipVideoRef.current) {
+        pipVideoRef.current.pause();
+        pipVideoRef.current.srcObject = null;
+      }
+      if (pipStreamRef.current) {
+        pipStreamRef.current.getTracks().forEach((t) => t.stop());
+        pipStreamRef.current = null;
+      }
+    };
   }, []);
 
   const handleModelChange = async (modelName) => {
@@ -76,41 +192,53 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
     }
   };
 
-  const handleStart = async () => {
+  const handleEnableCamera = async () => {
+    if (!videoManager) return;
+
     try {
-      if (videoManager) {
-        setSessionResult(null);
-        setTimelineEvents([]);
-
-        console.log('Initializing local camera...');
-        await videoManager.initCamera(localVideoRef.current, displayCanvasRef.current);
-        console.log('Camera initialized');
-
-        console.log('Starting local streaming...');
-        await videoManager.startStreaming();
-        console.log('Streaming started successfully');
-      }
+      setCameraError('');
+      await videoManager.initCamera(localVideoRef.current, displayCanvasRef.current);
+      setCameraReady(true);
+      setFlowStep(FLOW_STEPS.ready);
+      setFocusState(FOCUS_STATES.pending);
     } catch (err) {
-      console.error('Start error:', err);
-      let errorMessage = "Failed to start: ";
+      const errorMessage = getErrorMessage(err);
+      setCameraError(errorMessage);
+      console.error('Camera init error:', err);
+    }
+  };
 
-      if (err.name === 'NotAllowedError') {
-        errorMessage += "Camera permission denied. Please allow camera access.";
-      } else if (err.name === 'NotFoundError') {
-        errorMessage += "No camera found. Please connect a camera.";
-      } else if (err.name === 'NotReadableError') {
-        errorMessage += "Camera is already in use by another application.";
-      } else {
-        errorMessage += err.message || "Unknown error occurred.";
+  const handleStart = async () => {
+    if (!videoManager || isStarting) return;
+
+    try {
+      setIsStarting(true);
+      setSessionResult(null);
+      setTimelineEvents([]);
+      setFocusState(FOCUS_STATES.pending);
+      setCameraError('');
+
+      if (!cameraReady) {
+        await videoManager.initCamera(localVideoRef.current, displayCanvasRef.current);
+        setCameraReady(true);
+        setFlowStep(FLOW_STEPS.ready);
       }
 
-      alert(errorMessage + "\n\nCheck browser console for details.");
+      await videoManager.startStreaming();
+    } catch (err) {
+      const errorMessage = getErrorMessage(err);
+      setCameraError(errorMessage);
+      setFocusState(FOCUS_STATES.pending);
+      console.error('Start error:', err);
+      alert(`Failed to start: ${errorMessage}\n\nCheck browser console for details.`);
+    } finally {
+      setIsStarting(false);
     }
   };
 
   const handleStop = async () => {
     if (videoManager) {
-      videoManager.stopStreaming();
+      await videoManager.stopStreaming();
     }
     try {
       if (document.pictureInPictureElement === pipVideoRef.current) {
@@ -122,14 +250,16 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
       pipVideoRef.current.srcObject = null;
     }
     if (pipStreamRef.current) {
-      pipStreamRef.current.getTracks().forEach(t => t.stop());
+      pipStreamRef.current.getTracks().forEach((t) => t.stop());
       pipStreamRef.current = null;
     }
+    stopPreviewLoop();
+    setFocusState(FOCUS_STATES.pending);
+    setCameraReady(false);
   };
 
   const handlePiP = async () => {
     try {
-      // 检查是否有视频管理器和是否在运行
       if (!videoManager || !videoManager.isStreaming) {
         alert('Please start the video first.');
         return;
@@ -140,20 +270,16 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
         return;
       }
 
-      // 如果已经在 PiP 模式，且是本视频，退出
       if (document.pictureInPictureElement === pipVideoRef.current) {
         await document.exitPictureInPicture();
-        console.log('PiP exited');
         return;
       }
 
-      // 检查浏览器支持
       if (!document.pictureInPictureEnabled) {
         alert('Picture-in-Picture is not supported in this browser.');
         return;
       }
 
-      // 创建或获取 PiP video 元素
       const pipVideo = pipVideoRef.current;
       if (!pipVideo) {
         alert('PiP video element not ready.');
@@ -162,7 +288,6 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
 
       const isSafariPiP = typeof pipVideo.webkitSetPresentationMode === 'function';
 
-      // 优先用画布流（带检测框），失败再回退到摄像头流
       let stream = pipStreamRef.current;
       if (!stream) {
         const capture = displayCanvasRef.current.captureStream;
@@ -180,7 +305,6 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
         pipStreamRef.current = stream;
       }
 
-      // 确保流有轨道
       if (!stream || stream.getTracks().length === 0) {
         alert('Failed to capture video stream from canvas.');
         return;
@@ -188,7 +312,6 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
 
       pipVideo.srcObject = stream;
 
-      // 播放视频（Safari 可能不会触发 onloadedmetadata）
       if (pipVideo.readyState < 2) {
         await new Promise((resolve) => {
           const onReady = () => {
@@ -198,25 +321,19 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
           };
           pipVideo.addEventListener('loadeddata', onReady);
           pipVideo.addEventListener('canplay', onReady);
-          // 兜底：短延迟后继续尝试
           setTimeout(resolve, 600);
         });
       }
 
       try {
         await pipVideo.play();
-      } catch (_) {
-        // Safari 可能拒绝自动播放，但仍可进入 PiP
-      }
+      } catch (_) {}
 
-      // Safari 支持（优先）
       if (isSafariPiP) {
         try {
           pipVideo.webkitSetPresentationMode('picture-in-picture');
-          console.log('PiP activated (Safari)');
           return;
         } catch (e) {
-          // 如果画布流失败，回退到摄像头流再试一次
           const cameraStream = localVideoRef.current?.srcObject;
           if (cameraStream && cameraStream !== pipVideo.srcObject) {
             pipVideo.srcObject = cameraStream;
@@ -224,33 +341,25 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
               await pipVideo.play();
             } catch (_) {}
             pipVideo.webkitSetPresentationMode('picture-in-picture');
-            console.log('PiP activated (Safari fallback)');
             return;
           }
           throw e;
         }
       }
 
-      // 标准 API
       if (typeof pipVideo.requestPictureInPicture === 'function') {
         await pipVideo.requestPictureInPicture();
-        console.log('PiP activated');
       } else {
         alert('Picture-in-Picture is not supported in this browser.');
       }
-
     } catch (err) {
       console.error('PiP error:', err);
-      alert('Failed to enter Picture-in-Picture: ' + err.message);
+      alert(`Failed to enter Picture-in-Picture: ${err.message}`);
     }
   };
 
-  const handleFloatingWindow = () => {
-    handlePiP();
-  };
-
   const handleFrameChange = (val) => {
-    const rate = parseInt(val);
+    const rate = parseInt(val, 10);
     setCurrentFrame(rate);
     if (videoManager) {
       videoManager.setFrameRate(rate);
@@ -263,23 +372,17 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
       return;
     }
 
-    // 获取当前统计数据
     const currentStats = videoManager.getStats();
-
     if (!currentStats.sessionId) {
       alert('No active session.');
       return;
     }
 
-    // 计算当前持续时间（从 session 开始到现在）
     const sessionDuration = Math.floor((Date.now() - (videoManager.sessionStartTime || Date.now())) / 1000);
-
-    // 计算当前专注分数
     const focusScore = currentStats.framesProcessed > 0
       ? (currentStats.framesProcessed * (currentStats.currentStatus ? 1 : 0)) / currentStats.framesProcessed
       : 0;
 
-    // 显示当前实时数据
     setSessionResult({
       duration_seconds: sessionDuration,
       focus_score: focusScore,
@@ -303,24 +406,62 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
         pointerEvents: 'none'
       };
 
-  useEffect(() => {
-    return () => {
-      if (pipVideoRef.current) {
-        pipVideoRef.current.pause();
-        pipVideoRef.current.srcObject = null;
-      }
-      if (pipStreamRef.current) {
-        pipStreamRef.current.getTracks().forEach(t => t.stop());
-        pipStreamRef.current = null;
-      }
-    };
-  }, []);
+  const focusStateLabel = {
+    [FOCUS_STATES.pending]: 'Pending',
+    [FOCUS_STATES.focused]: 'Focused',
+    [FOCUS_STATES.notFocused]: 'Not Focused'
+  }[focusState];
+
+  const renderIntroCard = () => {
+    if (flowStep === FLOW_STEPS.intro) {
+      return (
+        <div className="focus-intro-card">
+          <div className="focus-intro-icon">
+            <HelloIcon />
+          </div>
+          <h2>Hi there!</h2>
+          <p>
+            You are about to start a focus session. Please read the instructions carefully
+            before continuing.
+          </p>
+          <button className="focus-intro-button" onClick={() => setFlowStep(FLOW_STEPS.permission)}>
+            Next
+          </button>
+          <div className="focus-powered-by">
+            powered by <span>FocusGuard</span>
+          </div>
+        </div>
+      );
+    }
+
+    if (flowStep === FLOW_STEPS.permission && !cameraReady) {
+      return (
+        <div className="focus-intro-card">
+          <div className="focus-intro-icon">
+            <CameraIcon />
+          </div>
+          <h2>Please enable camera access</h2>
+          <p>
+            We only start after camera permission is granted. Once allowed, you will see your
+            live preview in the display area.
+          </p>
+          <button className="focus-intro-button" onClick={handleEnableCamera}>
+            Enable Camera
+          </button>
+          {cameraError ? <div className="focus-inline-error">{cameraError}</div> : null}
+          <div className="focus-powered-by">
+            powered by <span>FocusGuard</span>
+          </div>
+        </div>
+      );
+    }
+
+    return null;
+  };
 
   return (
     <main id="page-b" className="page" style={pageStyle}>
-      {/* 1. Camera / Display Area */}
-      <section id="display-area" style={{ position: 'relative', overflow: 'hidden' }}>
-        {/* 用于 PiP 的隐藏 video 元素（保持在 DOM 以提高兼容性） */}
+      <section id="display-area" className="focus-display-shell">
         <video
           ref={pipVideoRef}
           muted
@@ -334,7 +475,7 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
             pointerEvents: 'none'
           }}
         />
-        {/* 本地视频流（隐藏，仅用于截图） */}
+
         <video
           ref={localVideoRef}
           muted
@@ -343,7 +484,6 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
           style={{ display: 'none' }}
         />
 
-        {/* 显示处理后的视频（使用 Canvas） */}
         <canvas
           ref={displayCanvasRef}
           width={640}
@@ -352,11 +492,25 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
             width: '100%',
             height: '100%',
             objectFit: 'contain',
-            backgroundColor: '#000'
+            backgroundColor: '#101010'
           }}
         />
 
-        {/* 结果覆盖层 */}
+        {flowStep === FLOW_STEPS.ready ? (
+          <>
+            <div className={`focus-state-pill ${focusState}`}>
+              <span className="focus-state-dot" />
+              {focusStateLabel}
+            </div>
+            {!cameraReady && !videoManager?.isStreaming ? (
+              <div className="focus-idle-overlay">
+                <p>Camera is paused.</p>
+                <span>Use Start to enable the camera and begin detection.</span>
+              </div>
+            ) : null}
+          </>
+        ) : renderIntroCard()}
+
         {sessionResult && (
           <div className="session-result-overlay">
             <h3>Session Complete!</h3>
@@ -386,19 +540,8 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
           </div>
         )}
 
-        {/* 性能统计显示（开发模式） */}
-        {stats && stats.isStreaming && (
-          <div style={{
-            position: 'absolute',
-            top: '10px',
-            right: '10px',
-            background: 'rgba(0,0,0,0.7)',
-            color: 'white',
-            padding: '10px',
-            borderRadius: '5px',
-            fontSize: '12px',
-            fontFamily: 'monospace'
-          }}>
+        {stats && stats.isStreaming ? (
+          <div className="focus-debug-panel">
             <div>Session: {stats.sessionId}</div>
             <div>Sent: {stats.framesSent}</div>
             <div>Processed: {stats.framesProcessed}</div>
@@ -406,113 +549,96 @@ function FocusPageLocal({ videoManager, sessionResult, setSessionResult, isActiv
             <div>Status: {stats.currentStatus ? 'Focused' : 'Not Focused'}</div>
             <div>Confidence: {(stats.lastConfidence * 100).toFixed(1)}%</div>
           </div>
-        )}
+        ) : null}
       </section>
 
-      {/* 2. Model Selector */}
-      {availableModels.length > 0 && (
-        <section style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: '8px',
-          padding: '8px 16px',
-          background: '#1a1a2e',
-          borderRadius: '8px',
-          margin: '8px auto',
-          maxWidth: '600px'
-        }}>
-          <span style={{ color: '#aaa', fontSize: '13px', marginRight: '4px' }}>Model:</span>
-          {availableModels.map(name => (
-            <button
-              key={name}
-              onClick={() => handleModelChange(name)}
-              style={{
-                padding: '5px 14px',
-                borderRadius: '16px',
-                border: currentModel === name ? '2px solid #007BFF' : '1px solid #555',
-                background: currentModel === name ? '#007BFF' : 'transparent',
-                color: currentModel === name ? '#fff' : '#ccc',
-                fontSize: '12px',
-                fontWeight: currentModel === name ? 'bold' : 'normal',
-                cursor: 'pointer',
-                textTransform: 'uppercase',
-                transition: 'all 0.2s'
-              }}
-            >
-              {name}
+      {flowStep === FLOW_STEPS.ready ? (
+        <>
+          {availableModels.length > 0 ? (
+            <section className="focus-model-strip">
+              <span className="focus-model-label">Model:</span>
+              {availableModels.map((name) => (
+                <button
+                  key={name}
+                  onClick={() => handleModelChange(name)}
+                  className={`focus-model-button ${currentModel === name ? 'active' : ''}`}
+                >
+                  {name}
+                </button>
+              ))}
+            </section>
+          ) : null}
+
+          <section id="timeline-area">
+            <div className="timeline-label">Timeline</div>
+            <div id="timeline-visuals">
+              {timelineEvents.map((event, index) => (
+                <div
+                  key={index}
+                  className="timeline-block"
+                  style={{
+                    backgroundColor: event.isFocused ? '#00FF00' : '#FF0000',
+                    width: '10px',
+                    height: '20px',
+                    display: 'inline-block',
+                    marginRight: '2px',
+                    borderRadius: '2px'
+                  }}
+                  title={event.isFocused ? 'Focused' : 'Distracted'}
+                />
+              ))}
+            </div>
+            <div id="timeline-line" />
+          </section>
+
+          <section id="control-panel">
+            <button id="btn-cam-start" className="action-btn green" onClick={handleStart} disabled={isStarting}>
+              {isStarting ? 'Starting...' : 'Start'}
             </button>
-          ))}
-        </section>
-      )}
 
-      {/* 3. Timeline Area */}
-      <section id="timeline-area">
-        <div className="timeline-label">Timeline</div>
-        <div id="timeline-visuals">
-          {timelineEvents.map((event, index) => (
-            <div
-              key={index}
-              className="timeline-block"
-              style={{
-                backgroundColor: event.isFocused ? '#00FF00' : '#FF0000',
-                width: '10px',
-                height: '20px',
-                display: 'inline-block',
-                marginRight: '2px',
-                borderRadius: '2px'
-              }}
-              title={event.isFocused ? 'Focused' : 'Distracted'}
+            <button id="btn-floating" className="action-btn yellow" onClick={handlePiP}>
+              Floating Window
+            </button>
+
+            <button
+              id="btn-preview"
+              className="action-btn"
+              style={{ backgroundColor: '#ff7a52' }}
+              onClick={handlePreview}
+            >
+              Preview Result
+            </button>
+
+            <button id="btn-cam-stop" className="action-btn red" onClick={handleStop}>
+              Stop
+            </button>
+          </section>
+
+          {cameraError ? (
+            <div className="focus-inline-error focus-inline-error-standalone">{cameraError}</div>
+          ) : null}
+
+          <section id="frame-control">
+            <label htmlFor="frame-slider">Frame Rate (FPS)</label>
+            <input
+              type="range"
+              id="frame-slider"
+              min="10"
+              max="30"
+              value={currentFrame}
+              onChange={(e) => handleFrameChange(e.target.value)}
             />
-          ))}
-        </div>
-        <div id="timeline-line"></div>
-      </section>
-
-      {/* 4. Control Buttons */}
-      <section id="control-panel">
-        <button id="btn-cam-start" className="action-btn green" onClick={handleStart}>
-          Start
-        </button>
-
-        <button id="btn-floating" className="action-btn yellow" onClick={handleFloatingWindow}>
-          Floating Window
-        </button>
-
-        <button
-          id="btn-preview"
-          className="action-btn"
-          style={{ backgroundColor: '#6c5ce7' }}
-          onClick={handlePreview}
-        >
-          Preview Result
-        </button>
-
-        <button id="btn-cam-stop" className="action-btn red" onClick={handleStop}>
-          Stop
-        </button>
-      </section>
-
-      {/* 5. Frame Control */}
-      <section id="frame-control">
-        <label htmlFor="frame-slider">Frame Rate (FPS)</label>
-        <input
-          type="range"
-          id="frame-slider"
-          min="10"
-          max="30"
-          value={currentFrame}
-          onChange={(e) => handleFrameChange(e.target.value)}
-        />
-        <input
-          type="number"
-          id="frame-input"
-          min="10"
-          max="30"
-          value={currentFrame}
-          onChange={(e) => handleFrameChange(e.target.value)}
-        />
-      </section>
+            <input
+              type="number"
+              id="frame-input"
+              min="10"
+              max="30"
+              value={currentFrame}
+              onChange={(e) => handleFrameChange(e.target.value)}
+            />
+          </section>
+        </>
+      ) : null}
     </main>
   );
 }

@@ -3,132 +3,26 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import Optional, List, Any
+from typing import Optional, List
 import base64
 import cv2
 import numpy as np
 import aiosqlite
 import json
 from datetime import datetime, timedelta
-import math
 import os
 from pathlib import Path
-from typing import Callable
 import asyncio
 import concurrent.futures
 import threading
 
-from aiortc import RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
-from av import VideoFrame
-
 from mediapipe.tasks.python.vision import FaceLandmarksConnections
 from ui.pipeline import FaceMeshPipeline, MLPPipeline, HybridFocusPipeline, XGBoostPipeline
-from models.face_mesh import FaceMeshDetector
 
-# ================ FACE MESH DRAWING (server-side, for WebRTC) ================
-
-_FONT = cv2.FONT_HERSHEY_SIMPLEX
-_CYAN = (255, 255, 0)
-_GREEN = (0, 255, 0)
-_MAGENTA = (255, 0, 255)
-_ORANGE = (0, 165, 255)
-_RED = (0, 0, 255)
-_WHITE = (255, 255, 255)
-_LIGHT_GREEN = (144, 238, 144)
+# ================ FACE MESH DRAWING ================
 
 _TESSELATION_CONNS = [(c.start, c.end) for c in FaceLandmarksConnections.FACE_LANDMARKS_TESSELATION]
-_CONTOUR_CONNS = [(c.start, c.end) for c in FaceLandmarksConnections.FACE_LANDMARKS_CONTOURS]
-_LEFT_EYEBROW = [70, 63, 105, 66, 107, 55, 65, 52, 53, 46]
-_RIGHT_EYEBROW = [300, 293, 334, 296, 336, 285, 295, 282, 283, 276]
-_NOSE_BRIDGE = [6, 197, 195, 5, 4, 1, 19, 94, 2]
-_LIPS_OUTER = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185, 61]
-_LIPS_INNER = [78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191, 78]
-_LEFT_EAR_POINTS = [33, 160, 158, 133, 153, 145]
-_RIGHT_EAR_POINTS = [362, 385, 387, 263, 373, 380]
 
-
-def _lm_px(lm, idx, w, h):
-    return (int(lm[idx, 0] * w), int(lm[idx, 1] * h))
-
-
-def _draw_polyline(frame, lm, indices, w, h, color, thickness):
-    for i in range(len(indices) - 1):
-        cv2.line(frame, _lm_px(lm, indices[i], w, h), _lm_px(lm, indices[i + 1], w, h), color, thickness, cv2.LINE_AA)
-
-
-def _draw_face_mesh(frame, lm, w, h):
-    """Draw tessellation, contours, eyebrows, nose, lips, eyes, irises, gaze lines."""
-    # Tessellation (gray triangular grid, semi-transparent)
-    overlay = frame.copy()
-    for s, e in _TESSELATION_CONNS:
-        cv2.line(overlay, _lm_px(lm, s, w, h), _lm_px(lm, e, w, h), (200, 200, 200), 1, cv2.LINE_AA)
-    cv2.addWeighted(overlay, 0.3, frame, 0.7, 0, frame)
-    # Contours
-    for s, e in _CONTOUR_CONNS:
-        cv2.line(frame, _lm_px(lm, s, w, h), _lm_px(lm, e, w, h), _CYAN, 1, cv2.LINE_AA)
-    # Eyebrows
-    _draw_polyline(frame, lm, _LEFT_EYEBROW, w, h, _LIGHT_GREEN, 2)
-    _draw_polyline(frame, lm, _RIGHT_EYEBROW, w, h, _LIGHT_GREEN, 2)
-    # Nose
-    _draw_polyline(frame, lm, _NOSE_BRIDGE, w, h, _ORANGE, 1)
-    # Lips
-    _draw_polyline(frame, lm, _LIPS_OUTER, w, h, _MAGENTA, 1)
-    _draw_polyline(frame, lm, _LIPS_INNER, w, h, (200, 0, 200), 1)
-    # Eyes
-    left_pts = np.array([_lm_px(lm, i, w, h) for i in FaceMeshDetector.LEFT_EYE_INDICES], dtype=np.int32)
-    cv2.polylines(frame, [left_pts], True, _GREEN, 2, cv2.LINE_AA)
-    right_pts = np.array([_lm_px(lm, i, w, h) for i in FaceMeshDetector.RIGHT_EYE_INDICES], dtype=np.int32)
-    cv2.polylines(frame, [right_pts], True, _GREEN, 2, cv2.LINE_AA)
-    # EAR key points
-    for indices in [_LEFT_EAR_POINTS, _RIGHT_EAR_POINTS]:
-        for idx in indices:
-            cv2.circle(frame, _lm_px(lm, idx, w, h), 3, (0, 255, 255), -1, cv2.LINE_AA)
-    # Irises + gaze lines
-    for iris_idx, eye_inner, eye_outer in [
-        (FaceMeshDetector.LEFT_IRIS_INDICES, 133, 33),
-        (FaceMeshDetector.RIGHT_IRIS_INDICES, 362, 263),
-    ]:
-        iris_pts = np.array([_lm_px(lm, i, w, h) for i in iris_idx], dtype=np.int32)
-        center = iris_pts[0]
-        if len(iris_pts) >= 5:
-            radii = [np.linalg.norm(iris_pts[j] - center) for j in range(1, 5)]
-            radius = max(int(np.mean(radii)), 2)
-            cv2.circle(frame, tuple(center), radius, _MAGENTA, 2, cv2.LINE_AA)
-            cv2.circle(frame, tuple(center), 2, _WHITE, -1, cv2.LINE_AA)
-        eye_cx = int((lm[eye_inner, 0] + lm[eye_outer, 0]) / 2.0 * w)
-        eye_cy = int((lm[eye_inner, 1] + lm[eye_outer, 1]) / 2.0 * h)
-        dx, dy = center[0] - eye_cx, center[1] - eye_cy
-        cv2.line(frame, tuple(center), (int(center[0] + dx * 3), int(center[1] + dy * 3)), _RED, 1, cv2.LINE_AA)
-
-
-def _draw_hud(frame, result, model_name):
-    """Draw status bar and detail overlay matching live_demo.py."""
-    h, w = frame.shape[:2]
-    is_focused = result["is_focused"]
-    status = "FOCUSED" if is_focused else "NOT FOCUSED"
-    color = _GREEN if is_focused else _RED
-
-    # Top bar
-    cv2.rectangle(frame, (0, 0), (w, 55), (0, 0, 0), -1)
-    cv2.putText(frame, status, (10, 28), _FONT, 0.8, color, 2, cv2.LINE_AA)
-    cv2.putText(frame, model_name.upper(), (w - 150, 28), _FONT, 0.45, _WHITE, 1, cv2.LINE_AA)
-
-    # Detail line
-    conf = result.get("mlp_prob", result.get("raw_score", 0.0))
-    mar_s = f" MAR:{result['mar']:.2f}" if result.get("mar") is not None else ""
-    sf = result.get("s_face", 0)
-    se = result.get("s_eye", 0)
-    detail = f"conf:{conf:.2f} S_face:{sf:.2f} S_eye:{se:.2f}{mar_s}"
-    cv2.putText(frame, detail, (10, 48), _FONT, 0.4, _WHITE, 1, cv2.LINE_AA)
-
-    # Head pose (top right)
-    if result.get("yaw") is not None:
-        cv2.putText(frame, f"yaw:{result['yaw']:+.0f} pitch:{result['pitch']:+.0f} roll:{result['roll']:+.0f}",
-                    (w - 280, 48), _FONT, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
-
-    # Yawn indicator
-    if result.get("is_yawning"):
-        cv2.putText(frame, "YAWN", (10, 75), _FONT, 0.7, _ORANGE, 2, cv2.LINE_AA)
 
 # Landmark indices used for face mesh drawing on client (union of all groups).
 # Sending only these instead of all 478 saves ~60% of the landmarks payload.
@@ -145,9 +39,6 @@ _MESH_INDICES = sorted(set(
     + [33,160,158,133,153,145]  # left EAR key points
     + [362,385,387,263,373,380]  # right EAR key points
 ))
-# Build a lookup: original_index -> position in sparse array, so client can reconstruct.
-_MESH_INDEX_SET = set(_MESH_INDICES)
-
 # Initialize FastAPI app
 app = FastAPI(title="Focus Guard API")
 
@@ -162,20 +53,7 @@ app.add_middleware(
 
 # Global variables
 db_path = "focus_guard.db"
-pcs = set()
 _cached_model_name = "mlp"  # in-memory cache, updated via /api/settings
-
-async def _wait_for_ice_gathering(pc: RTCPeerConnection):
-    if pc.iceGatheringState == "complete":
-        return
-    done = asyncio.Event()
-
-    @pc.on("icegatheringstatechange")
-    def _on_state_change():
-        if pc.iceGatheringState == "complete":
-            done.set()
-
-    await done.wait()
 
 # ================ DATABASE MODELS ================
 
@@ -243,87 +121,6 @@ class SettingsUpdate(BaseModel):
     notification_threshold: Optional[int] = None
     frame_rate: Optional[int] = None
     model_name: Optional[str] = None
-
-class VideoTransformTrack(VideoStreamTrack):
-    def __init__(self, track, session_id: int, get_channel: Callable[[], Any]):
-        super().__init__()
-        self.track = track
-        self.session_id = session_id
-        self.get_channel = get_channel
-        self.last_inference_time = 0
-        self.min_inference_interval = 1 / 60
-        self.last_frame = None
-
-    async def recv(self):
-        frame = await self.track.recv()
-        img = frame.to_ndarray(format="bgr24")
-        if img is None:
-            return frame
-
-        # Normalize size for inference/drawing
-        img = cv2.resize(img, (640, 480))
-
-        now = datetime.now().timestamp()
-        do_infer = (now - self.last_inference_time) >= self.min_inference_interval
-
-        if do_infer:
-            self.last_inference_time = now
-            
-            model_name = _cached_model_name
-            if model_name not in pipelines or pipelines.get(model_name) is None:
-                model_name = 'mlp'
-            active_pipeline = pipelines.get(model_name)
-
-            if active_pipeline is not None:
-                loop = asyncio.get_event_loop()
-                out = await loop.run_in_executor(
-                    _inference_executor,
-                    _process_frame_safe,
-                    active_pipeline,
-                    img,
-                    model_name,
-                )
-                is_focused = out["is_focused"]
-                confidence = out.get("mlp_prob", out.get("raw_score", 0.0))
-                metadata = {"s_face": out.get("s_face", 0.0), "s_eye": out.get("s_eye", 0.0), "mar": out.get("mar", 0.0), "model": model_name}
-
-                # Draw face mesh + HUD on the video frame
-                h_f, w_f = img.shape[:2]
-                lm = out.get("landmarks")
-                if lm is not None:
-                    _draw_face_mesh(img, lm, w_f, h_f)
-                _draw_hud(img, out, model_name)
-            else:
-                is_focused = False
-                confidence = 0.0
-                metadata = {"model": model_name}
-                cv2.rectangle(img, (0, 0), (img.shape[1], 55), (0, 0, 0), -1)
-                cv2.putText(img, "NO MODEL", (10, 28), _FONT, 0.8, _RED, 2, cv2.LINE_AA)
-        
-            if self.session_id:
-                await store_focus_event(self.session_id, is_focused, confidence, metadata)
-
-            channel = self.get_channel()
-            if channel and channel.readyState == "open":
-                try:
-                    channel.send(json.dumps({
-                        "type": "detection",
-                        "focused": is_focused,
-                        "confidence": round(confidence, 3),
-                        "detections": [],
-                        "model": model_name,
-                    }))
-                except Exception:
-                    pass
-
-            self.last_frame = img
-        elif self.last_frame is not None:
-            img = self.last_frame
-
-        new_frame = VideoFrame.from_ndarray(img, format="bgr24")
-        new_frame.pts = frame.pts
-        new_frame.time_base = frame.time_base
-        return new_frame
 
 # ================ DATABASE OPERATIONS ================
 
@@ -520,67 +317,6 @@ async def shutdown_event():
     _inference_executor.shutdown(wait=False)
     print(" Shutting down Focus Guard API...")
 
-# ================ WEBRTC SIGNALING ================
-
-@app.post("/api/webrtc/offer")
-async def webrtc_offer(offer: dict):
-    try:
-        print(f"Received WebRTC offer")
-
-        pc = RTCPeerConnection()
-        pcs.add(pc)
-
-        session_id = await create_session()
-        print(f"Created session: {session_id}")
-
-        channel_ref = {"channel": None}
-
-        @pc.on("datachannel")
-        def on_datachannel(channel):
-            print(f"Data channel opened")
-            channel_ref["channel"] = channel
-
-        @pc.on("track")
-        def on_track(track):
-            print(f"Received track: {track.kind}")
-            if track.kind == "video":
-                local_track = VideoTransformTrack(track, session_id, lambda: channel_ref["channel"])
-                pc.addTrack(local_track)
-                print(f"Video track added")
-
-            @track.on("ended")
-            async def on_ended():
-                print(f"Track ended")
-
-        @pc.on("connectionstatechange")
-        async def on_connectionstatechange():
-            print(f"Connection state changed: {pc.connectionState}")
-            if pc.connectionState in ("failed", "closed", "disconnected"):
-                try:
-                    await end_session(session_id)
-                except Exception as e:
-                    print(f"⚠Error ending session: {e}")
-                pcs.discard(pc)
-                await pc.close()
-
-        await pc.setRemoteDescription(RTCSessionDescription(sdp=offer["sdp"], type=offer["type"]))
-        print(f"Remote description set")
-
-        answer = await pc.createAnswer()
-        await pc.setLocalDescription(answer)
-        print(f"Answer created")
-
-        await _wait_for_ice_gathering(pc)
-        print(f"ICE gathering complete")
-
-        return {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type, "session_id": session_id}
-
-    except Exception as e:
-        print(f"WebRTC offer error: {e}")
-        import traceback
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=f"WebRTC error: {str(e)}")
-
 # ================ WEBSOCKET ================
 
 @app.websocket("/ws/video")
@@ -591,7 +327,7 @@ async def websocket_endpoint(websocket: WebSocket):
     running = True
     event_buffer = _EventBuffer(flush_interval=2.0)
 
-    # Latest frame slot — only the most recent frame is kept, older ones are dropped.
+    # Latest frame slot 鈥?only the most recent frame is kept, older ones are dropped.
     # Using a dict so nested functions can mutate without nonlocal issues.
     _slot = {"frame": None}
     _frame_ready = asyncio.Event()
@@ -609,14 +345,14 @@ async def websocket_endpoint(websocket: WebSocket):
                     _frame_ready.set()
                     return
 
-                # Binary message → JPEG frame (fast path, no base64)
+                # Binary message 鈫?JPEG frame (fast path, no base64)
                 raw_bytes = msg.get("bytes")
                 if raw_bytes is not None and len(raw_bytes) > 0:
                     _slot["frame"] = raw_bytes
                     _frame_ready.set()
                     continue
 
-                # Text message → JSON control command (or legacy base64 frame)
+                # Text message 鈫?JSON control command (or legacy base64 frame)
                 text = msg.get("text")
                 if not text:
                     continue
@@ -978,3 +714,4 @@ async def serve_react_app(full_path: str, request: Request):
     if index_path.is_file():
         return FileResponse(str(index_path))
     return {"message": "React app not found. Please run 'npm run build' and copy dist to static if needed."}
+

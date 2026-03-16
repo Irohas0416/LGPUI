@@ -16,7 +16,7 @@ function App() {
   const [sessionResult, setSessionResult] = useState(null);
   const [role, setRole] = useState('user'); 
 
-  // 刚进网页时，静默清空数据库，不弹窗！
+  // 鍒氳繘缃戦〉鏃讹紝闈欓粯娓呯┖鏁版嵁搴擄紝涓嶅脊绐楋紒
   useEffect(() => {
     fetch('/api/history', { method: 'DELETE' }).catch(err => console.error(err));
 
@@ -37,7 +37,7 @@ function App() {
     };
   }, []);
 
-  // 点击头像，直接跳转到首页(Home)
+  // 鐐瑰嚮澶村儚锛岀洿鎺ヨ烦杞埌棣栭〉(Home)
   const handleAvatarClick = () => {
     setActiveTab('home');
   };
@@ -52,7 +52,7 @@ function App() {
         </div>
 
         <button className={`menu-btn ${activeTab === 'focus' ? 'active' : ''}`} onClick={() => setActiveTab('focus')}>
-          Start Focus {isSessionActive && <span style={{marginLeft: '8px', color: '#00FF00'}}>●</span>}
+          Start Focus {isSessionActive && <span style={{ marginLeft: '8px', color: '#00FF00' }}>●</span>}
         </button>
         <div className="separator"></div>
 
@@ -76,7 +76,7 @@ function App() {
         </button>
       </nav>
 
-      {/* 把核心状态传给 Home 组件 */}
+      {/* 鎶婃牳蹇冪姸鎬佷紶缁?Home 缁勪欢 */}
       {activeTab === 'home' && <Home setActiveTab={setActiveTab} role={role} setRole={setRole} />}
       
       <FocusPageLocal
